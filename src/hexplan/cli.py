@@ -95,6 +95,62 @@ def _show(args) -> int:
     return 0
 
 
+def _recommend(args) -> int:
+    from .recommend import render
+    from .show import find_champion
+
+    static = load_static(args.data / "static") or download_static(args.data / "static")
+    cid = find_champion(static, args.champion)
+    if not cid:
+        print(f"Unknown champion {args.champion!r}", file=sys.stderr)
+        return 2
+    print(render(cid, args.offered, args.round, static, args.data))
+    return 0
+
+
+def _analyze(args) -> int:
+    from dataclasses import asdict
+
+    from . import analysis
+    from .model import Model
+    from .show import latest_dir
+    from .sources import arammeta, read_json
+
+    new_dir = latest_dir(args.data / "processed" / "arammeta")
+    if not new_dir:
+        print("No arammeta data: run `python -m hexplan fetch arammeta` first.", file=sys.stderr)
+        return 2
+    import json
+
+    new = Model.load(new_dir, calibrated=False)
+    sources = [f"arammeta {new_dir.name} ({read_json(new_dir / 'manifest.json').get('commit', '')[:10]})"]
+    results = {"shrinkage": asdict(new.shrink)}
+    if args.old_commit:
+        repo = args.data / "sources" / "arammeta-repo"
+        api = arammeta.snapshot(repo, args.old_commit, args.data / "sources" / f"arammeta-{args.old_commit[:10]}")
+        man = arammeta.build_tables(api, args.data / "processed" / "arammeta", commit=args.old_commit)
+        old = Model.load(args.data / "processed" / "arammeta" / man["patch"], calibrated=False)
+        results["replication"] = rep = analysis.replication(new, old)
+        sources.append(f"arammeta {man['patch']} ({args.old_commit[:10]}, {man['games']} games)")
+        k_cal = rep["round_deviation"].get("k_round_calibrated")
+        if k_cal:
+            (new_dir / Model.CALIBRATION).write_text(json.dumps(
+                {"k_round": k_cal, "old_patch": man["patch"], "old_commit": args.old_commit,
+                 "observed_r": rep["round_deviation"]["observed_r"]}, indent=1), encoding="utf-8")
+    results["decision_impact"] = analysis.decision_impact(Model.load(new_dir))
+    if args.cn_dir:
+        results["cross_server"] = analysis.cross_server(new, analysis.load_cn_lifts(args.cn_dir))
+        sources.append(f"aramhex-data bundled in {args.cn_dir}")
+    results["sources"] = "; ".join(sources)
+    text = analysis.render(results)
+    print(text)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text, encoding="utf-8")
+        print(f"Saved to {args.out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hexplan")
     parser.add_argument("--data", type=config.Path, default=config.DATA_DIR, help="data directory (default: data)")
@@ -119,6 +175,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--top", type=int, default=5)
     s.add_argument("--min-games", type=int, default=1000)
 
+    rc = sub.add_parser("recommend", help="rank the offered augments and show the plan for the pick")
+    rc.add_argument("champion", help='name or id, e.g. "Ahri"')
+    rc.add_argument("--offered", nargs="+", required=True, help="augment names or ids (quote names with spaces)")
+    rc.add_argument("--round", type=int, choices=[1, 2, 3, 4], help="pick round (1-4); compares within that round")
+
+    an = sub.add_parser("analyze", help="test whether context (pick round) helps; summary statistics only")
+    an.add_argument("--old-commit", help="arammeta commit of an earlier patch, for the replication test")
+    an.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
+    an.add_argument("--out", type=config.Path, help="also write the report here, e.g. docs/FINDINGS.md")
+
     args = parser.parse_args(argv)
     return {"static": _static, "probe": _probe, "diagnose": _diagnose, "fetch": _fetch,
-            "show": _show}[args.command](args)
+            "show": _show, "recommend": _recommend, "analyze": _analyze}[args.command](args)

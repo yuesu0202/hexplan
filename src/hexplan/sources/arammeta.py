@@ -42,6 +42,19 @@ def sync_repo(repo_dir: Path) -> str:
     return git("rev-parse", "HEAD", cwd=repo_dir)
 
 
+def snapshot(repo_dir: Path, commit: str, out_api_dir: Path) -> Path:
+    """Write tier-list.json and augment-stats.json as they were at an older commit (e.g. the last one of a patch),
+    for comparisons across patches. Champion detail files are skipped. The history must be fetched first
+    (`git fetch --shallow-since=...`)."""
+    for rel in ("docs/api/tier-list.json", "docs/api/champions/augment-stats.json"):
+        data = subprocess.run(["git", "show", f"{commit}:{rel}"], cwd=repo_dir, check=True,
+                              capture_output=True).stdout
+        dest = out_api_dir / Path(rel).relative_to("docs/api")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return out_api_dir
+
+
 def _num(x):
     return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 

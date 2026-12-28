@@ -85,9 +85,28 @@ Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
 |---|---|---|
 | 0. Probe | `probe` and `diagnose` on our own games | Done: match-v5 refuses Mayhem |
 | 1. Public data | Loaders for arammeta (TW) and Tencent (CN) -> CSV tables; `show` | Done (2026-12-27) |
-| 2. Baseline | aramhex-style score (lift vs. champion average, shrunk by games) on arammeta | Next |
-| 3. Context | Use what the aggregates allow: round-dependent augment value (round splits), item follow-ups given a core pair (item groups), augment category fit, skill order per champion; check TW vs. CN agreement | |
-| 4. Interface | CLI `recommend --champion Ahri --round 2 --offered a,b,c` | |
+| 2. Baseline | Lift vs. champion average, shrunk by games, K estimated from data (`src/hexplan/model.py`) | Done |
+| 3. Context | Pick round (within-round comparison, calibrated across patches); item follow-ups for a core pair; "Upgrade X" and Weapon of Destiny item links; skill order per champion; TW vs. CN check (`analysis.py`) | Done (first version) |
+| 4. Interface | `hexplan recommend Ahri --round 2 --offered a b c` | Done (CLI) |
+
+## 6. Results so far (2026-12-27; numbers regenerate with `hexplan analyze`, see FINDINGS.md)
+
+- **Augment lift shrinkage from data matches aramhex's choice:** K_aug = 263 games (aramhex uses 300). Lifts
+  replicate from 16.23 to 16.24 at r = 0.92, exactly what the shrinkage model predicts (0.91): the per-champion
+  augment lift is real and stable.
+- **Pick round matters, but less than one patch suggests.** Within 16.24, round deviations look like tau = 1.8 pp.
+  Across patches they replicate at r = 0.32 against 0.68 predicted, so about half of that variation does not carry
+  over. Calibrating on the replication gives a stable tau = 0.84 pp (K_round = 3,537 games). With it, knowing the
+  round changes the best of three same-rarity offers about 7% of the time.
+- **Servers agree:** champion x augment lifts on TW (arammeta) and CN (aramhex-data) correlate at r = 0.94, and agree
+  in sign in every cell where both exceed 2 pp. Recommendations from one server should transfer.
+- Method checks on synthetic data with known effects (tests/test_model.py): the estimators recover the true
+  variances, the replication prediction matches when effects are stable, and calibration recovers the stable tau.
+  These checks found two bugs that the real-data run alone would have hidden: a per-(champion, round) offset counted as
+  round signal, and averaging per-cell reliabilities instead of pooling.
+
+Open: augment x augment and augment x item effects need match-level data, which no public source has. The plan
+output uses the two links the data does give (Upgrade augments, Weapon of Destiny) and says so.
 
 Original plan, for the record:
 

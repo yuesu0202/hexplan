@@ -9,9 +9,15 @@ from .sources.arammeta import ATTRIBUTION
 from .static import StaticData
 
 
+def _version_key(name: str):
+    parts = name.split(".")
+    return (0, tuple(int(p) for p in parts)) if all(p.isdigit() for p in parts) else (1, (name,))
+
+
 def latest_dir(root: Path) -> Path | None:
-    dirs = sorted(p for p in root.glob("*") if (p / "manifest.json").is_file()) if root.is_dir() else []
-    return dirs[-1] if dirs else None
+    """Newest patch ('16.24' > '16.3') or date folder that has a manifest."""
+    dirs = [p for p in root.glob("*") if (p / "manifest.json").is_file()] if root.is_dir() else []
+    return max(dirs, key=lambda p: _version_key(p.name)) if dirs else None
 
 
 def find_champion(static: StaticData, query: str) -> str | None:
