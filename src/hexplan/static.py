@@ -6,6 +6,7 @@ None of these need an API key.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ DDRAGON = "https://ddragon.leagueoflegends.com"
 # Mayhem augments share this file with Arena; ids match the Tencent ids aramhex uses.
 AUGMENTS_URL = ("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/"
                 "global/default/v1/cherry-augments.json")
+# cherry-augments.json has no descriptions; the game's English string table (~33 MB) does.
+STRINGTABLE_URL = "https://raw.communitydragon.org/latest/game/en_us/data/menu/en_us/lol.stringtable.json"
 
 RARITY = {"kSilver": "silver", "kGold": "gold", "kPrismatic": "prismatic"}
 # A "core" item is a finished, non-boots item. This is a first approximation; the probe lists the
@@ -32,13 +35,44 @@ def find_queue(queues: list[dict], description: str = "ARAM: Mayhem") -> int | N
     return None
 
 
-def parse_augments(raw: list[dict]) -> dict[str, dict]:
+def plain(html: str) -> str:
+    """Game tooltip markup -> plain text. @Placeholders@ (numbers filled in by the game) become '#'."""
+    text = re.sub(r"<br\s*/?>", " ", html or "")
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"@[^@]*@", "#", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def augment_descriptions(raw: list[dict], strings: dict[str, str]) -> dict[str, str]:
+    """Augment id -> plain description, found in the string table by internal name, then by display name."""
+    by_name: dict[str, list[str]] = {}
+    for k, v in strings.items():
+        if k.endswith("_name") and not k.startswith("{"):
+            by_name.setdefault(v.strip().lower(), []).append(k[:-5])
+    out = {}
+    for a in raw:
+        x = (a.get("augmentNameId") or "").lower()
+        base = re.sub(r"^(aram_|cherry_)", "", x)
+        keys = [f"kiwi_{x}_summary", f"kiwi_aram_{base}_summary", f"kiwi_{x}_tooltip", f"kiwi_aram_{base}_tooltip",
+                f"cherry_{base}_summary", f"cherry_{base}_tooltip"]
+        for prefix in sorted(by_name.get((a.get("nameTRA") or "").strip().lower(), []),
+                             key=lambda p: (not p.startswith("kiwi"), len(p))):
+            keys += [prefix + "_summary", prefix + "_tooltip"]
+        text = next((strings[k] for k in keys if strings.get(k)), "")
+        if text:
+            out[str(a["id"])] = plain(text)
+    return out
+
+
+def parse_augments(raw: list[dict], descriptions: dict[str, str] | None = None) -> dict[str, dict]:
     out = {}
     for a in raw:
         out[str(a["id"])] = {
             "name": a.get("nameTRA") or a.get("augmentNameId") or str(a["id"]),
             "api_name": a.get("augmentNameId", ""),
             "rarity": RARITY.get(a.get("rarity", ""), a.get("rarity", "")),
+            "display_tags": [t.lstrip("k") for t in a.get("augmentDisplayTags") or []],
+            "desc": (descriptions or {}).get(str(a["id"]), ""),
         }
     return out
 
@@ -54,6 +88,8 @@ def parse_items(raw: dict) -> dict[str, dict]:
             "tags": list(x.get("tags") or []),
             "into": list(x.get("into") or []),
             "from": list(x.get("from") or []),
+            "stats": {k: v for k, v in (x.get("stats") or {}).items() if v},
+            "desc": plain(x.get("description", "")),
         }
     return out
 
@@ -61,6 +97,20 @@ def parse_items(raw: dict) -> dict[str, dict]:
 def parse_champions(raw: dict) -> dict[str, str]:
     """Data Dragon champion.json -> {numeric key: display name}."""
     return {c["key"]: c["name"] for c in raw.get("data", {}).values()}
+
+
+def parse_champion_info(raw: dict) -> dict[str, dict]:
+    """Data Dragon championFull.json -> {numeric key: class tags, resource, range, ratings, ability text}."""
+    out = {}
+    for c in raw.get("data", {}).values():
+        spells = c.get("spells") or []
+        out[c["key"]] = {
+            "ddragon_id": c["id"], "tags": list(c.get("tags") or []), "partype": c.get("partype", ""),
+            "range": (c.get("stats") or {}).get("attackrange"), "info": c.get("info") or {},
+            "passive": plain((c.get("passive") or {}).get("description", "")),
+            "spells": {key: plain(s.get("description", "")) for key, s in zip("QWER", spells)},
+        }
+    return out
 
 
 def is_core_item(item: dict | None, min_gold: int = CORE_MIN_GOLD) -> bool:
@@ -77,6 +127,7 @@ class StaticData:
     augments: dict[str, dict] = field(default_factory=dict)
     items: dict[str, dict] = field(default_factory=dict)
     champions: dict[str, str] = field(default_factory=dict)
+    champion_info: dict[str, dict] = field(default_factory=dict)
 
     def augment_name(self, aid: Any) -> str:
         a = self.augments.get(str(aid))
@@ -100,12 +151,17 @@ def download_static(out_dir: Path, session=None, version: str | None = None) -> 
     session = session or requests.Session()
     version = version or _get_json(session, f"{DDRAGON}/api/versions.json")[0]
     queues = _get_json(session, QUEUES_URL)
+    raw_augments = _get_json(session, AUGMENTS_URL)
+    strings = _get_json(session, STRINGTABLE_URL)
+    strings = strings.get("entries", strings)
+    full = _get_json(session, f"{DDRAGON}/cdn/{version}/data/en_US/championFull.json")
     data = StaticData(
         version=version,
         mayhem_queue=find_queue(queues),
-        augments=parse_augments(_get_json(session, AUGMENTS_URL)),
+        augments=parse_augments(raw_augments, augment_descriptions(raw_augments, strings)),
         items=parse_items(_get_json(session, f"{DDRAGON}/cdn/{version}/data/en_US/item.json")),
-        champions=parse_champions(_get_json(session, f"{DDRAGON}/cdn/{version}/data/en_US/champion.json")),
+        champions=parse_champions(full),
+        champion_info=parse_champion_info(full),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -1,0 +1,206 @@
+"""Mechanics features, category fit, curated combos, previous-patch lookup and the new recommend helpers."""
+
+import json
+import random
+import subprocess
+
+import pytest
+
+from hexplan import analysis, category
+from hexplan import features as F
+from hexplan.category import CategoryData, Features, evaluate, fit_prior, ols, prior
+from hexplan.model import AugmentStats, Cell, Model
+from hexplan.recommend import quest_items, resolve_item
+from hexplan.sources import arammayhem, arammeta, read_csv
+from hexplan.static import StaticData
+
+AP_ITEM, AD_ITEM = "3089", "3031"
+
+
+def make_static(n_aug=12):
+    augs = {}
+    for a in range(n_aug):
+        kind = "Ability Power" if a % 2 == 0 else "Attack Damage"
+        augs[str(1000 + a)] = {"name": f"Aug{a}", "rarity": "gold", "api_name": "", "display_tags": [],
+                               "desc": f"Gain {kind}."}
+    items = {AP_ITEM: {"name": "Rabadon's Deathcap", "total": 3500, "purchasable": True, "tags": ["SpellDamage"],
+                       "into": [], "from": [], "stats": {"FlatMagicDamageMod": 130}, "desc": "130 Ability Power"},
+             AD_ITEM: {"name": "Infinity Edge", "total": 3450, "purchasable": True, "tags": ["Damage"],
+                       "into": [], "from": [], "stats": {"FlatPhysicalDamageMod": 65}, "desc": "65 Attack Damage"},
+             "3157": {"name": "Zhonya's Hourglass", "total": 3250, "purchasable": True, "tags": [], "into": [],
+                      "from": [], "stats": {}, "desc": ""}}
+    info = {str(c): {"ddragon_id": f"Champ{c}", "tags": ["Mage"] if c % 2 == 0 else ["Fighter"], "partype": "Mana",
+                     "range": 550 if c % 2 == 0 else 175, "info": {}, "passive": "",
+                     "spells": {"Q": "Deals magic damage." if c % 2 == 0 else "Dashes and stuns."}}
+            for c in range(20)}
+    return StaticData(version="t", augments=augs, items=items, champions={k: f"C{k}" for k in info},
+                      champion_info=info)
+
+
+def make_model(seed=1, champs=20, augs=12, effect=0.03, games=4000):
+    """AP champions (even ids, AP items) gain `effect` from AP augments (even ids) and lose it from AD ones."""
+    rng = random.Random(seed)
+    champions = {str(c): {"win": 0.5, "games": 1e6, "name": f"C{c}"} for c in range(champs)}
+    stats = {}
+    for c in range(champs):
+        for a in range(augs):
+            match = (c % 2) == (a % 2)
+            p = 0.5 + rng.gauss(0, 0.01) + (effect if match else -effect)
+            w = p + rng.gauss(0, (p * (1 - p) / games) ** 0.5)
+            stats[(str(c), str(1000 + a))] = AugmentStats(str(c), str(1000 + a), "gold", Cell(games, w))
+    return Model(champions, stats)
+
+
+def make_cat(champs=20, augs=12):
+    cat = CategoryData()
+    for a in range(augs):
+        pool = "pAP" if a % 2 == 0 else "pAD"
+        cat.pools[str(1000 + a)] = [pool]
+    cat.pool_label = {"pAP": "Ability Power", "pAD": "Attack Damage"}
+    cat.pool_family = {"pAP": "stat", "pAD": "stat"}
+    for c in range(champs):
+        cat.weights[(str(c), "pAP")] = 200 if c % 2 == 0 else 50
+        cat.weights[(str(c), "pAD")] = 50 if c % 2 == 0 else 200
+        cat.usual_items[str(c)] = {AP_ITEM if c % 2 == 0 else AD_ITEM: 0.6}
+    return cat
+
+
+def test_text_tags_and_profiles():
+    assert F.text_tags("Gain Ability Haste equal to #% Ability Power.") == {"haste", "ap"}
+    assert "on_hit" in F.text_tags("Your basic attacks apply on-hit effects")
+    assert "cc" in F.text_tags("Stuns the target") and "mobility" in F.text_tags("Dash forward")
+    s = make_static()
+    assert F.augment_profile(s, "1000") == {"ap": 1.0}
+    assert F.augment_profile(s, "1000", {"1000": ["Crowd Control"]}) == {"ap": 1.0, "cc": 1.0}
+    assert F.augment_profile(s, "1999", {}, {"1999": "Gain Armor."}) == {"resists": 1.0}   # fallback description
+    assert F.kit_profile(s, "1")["melee"] == 1.0 and F.kit_profile(s, "0")["ranged"] == 1.0
+    assert F.build_profile(s, {AP_ITEM: 3, AD_ITEM: 1}) == {"ap": 0.75, "ad": 0.25}
+    mean = F.centre({"x": {"ap": 1.0}, "y": {}})
+    assert F.fit({"ap": 1.0}, {"ap": 1.0}, mean) == pytest.approx(0.5)
+    assert F.matches({"ap": 1.0, "ad": 1.0}, {"ap": 1.0}, mean) == ["ap"]
+    assert F.shared({"ap": 1, "cc": 1}, {"cc": 1}) == ["cc"]
+
+
+def test_ols_recovers_coefficients():
+    rng = random.Random(0)
+    xs = [[rng.gauss(0, 1), rng.gauss(0, 1)] for _ in range(500)]
+    ys = [2 * a - 0.5 * b + rng.gauss(0, 0.01) for a, b in xs]
+    assert ols(xs, ys) == pytest.approx([2, -0.5], abs=0.01)
+
+
+def test_category_fit_finds_planted_effect():
+    s, m, cat = make_static(), make_model(), make_cat()
+    feats = Features(m, s, cat)
+    x_match, x_miss = feats.x("0", "1000"), feats.x("0", "1001")      # AP champion: AP augment vs AD augment
+    assert x_match["items"] > 0 > x_miss["items"]
+    assert x_match["pool_weight"] > 0 > x_miss["pool_weight"]
+    assert x_match["pool_data"] > 0 > x_miss["pool_data"]           # learned from the other AP augments
+    # The augment mean leaves the champion out.
+    lifts = [m.stats[(str(c), "1000")].overall.win - 0.5 for c in range(1, 20)]
+    assert feats.aug_mean("1000", "0") == pytest.approx(sum(lifts) / len(lifts))
+    f = fit_prior(feats)
+    assert f["beta"]["pool_data"] > 0 or f["beta"]["items"] > 0
+    assert prior(feats, "0", "1000", f["beta"]) > prior(feats, "0", "1001", f["beta"])
+
+
+def test_evaluate_prefers_category_prior_when_effect_is_real():
+    s, cat = make_static(), make_cat()
+    new, old = make_model(seed=1, games=4000), make_model(seed=2, games=4000)
+    ev = evaluate(Features(new, s, cat), old)
+    sim = ev["simulated"]
+    assert sim["cells"] == 240
+    removed = sim[100]["error_removed_vs_zero"]
+    assert removed["category"] > removed["augment"] - 0.05 and removed["category"] > 0.3
+    assert sim[100]["pick_agreement"]["category"] >= sim[100]["pick_agreement"]["zero"]
+
+
+def test_model_prior_changes_shrinkage_target():
+    m = make_model()
+    s = m.stats[("0", "1000")]
+    before = m.overall_lift(s)
+    m.set_prior({("0", "1000"): 0.10}, k=1e9, source="test")     # huge K: the score is the prior
+    assert m.overall_lift(s) == pytest.approx(10.0, abs=0.01) and before != pytest.approx(10.0, abs=0.5)
+
+
+def test_curated_check_by_label():
+    m = make_model()
+    combos = [{"champion_id": "0", "augment_ids": ["1000"], "types": ["god"]},      # AP aug on AP champ: good
+              {"champion_id": "0", "augment_ids": ["1001"], "types": ["trap"]},     # AD aug on AP champ: bad
+              {"champion_id": "0", "augment_ids": ["1000", "1002"], "types": ["strong"]}]
+    cur = analysis.curated_check(m, combos)
+    assert cur["single"]["god"]["pct"] > 0.5 > cur["single"]["trap"]["pct"]
+    assert cur["multi_combos"] == 1
+    assert "god" in "\n".join(analysis.render_curated(cur))
+    assert analysis._ordinal(83) == "83rd" and analysis._ordinal(11) == "11th" and analysis._ordinal(42) == "42nd"
+
+
+def test_arammayhem_build_tables(tmp_path):
+    s = make_static()
+    s.augments["2000"] = {"name": "Aug0", "rarity": "gold", "api_name": "", "display_tags": [], "desc": ""}  # same name
+    raw = tmp_path / "raw" / "rel1"
+    raw.mkdir(parents=True)
+    (raw / "combos.json").write_text(json.dumps({"rows": [
+        {"comboId": 1, "championId": "Champ0", "augmentNames": [{"en": "Aug0"}, {"en": "Nope"}], "types": ["god"],
+         "url": "u"},
+        {"comboId": 2, "championId": "Unknown", "augmentNames": [{"en": "Aug1"}], "types": []}]}), encoding="utf-8")
+    man = arammayhem.build_tables(raw, tmp_path / "out", s, prefer={"0": {"2000"}})
+    assert man["rows"]["combos"] == 1 and man["rows_with_unresolved"] == 2
+    rows = arammayhem.load_combos(tmp_path / "out" / "rel1")
+    assert rows[0]["augment_ids"] == ["2000"] and rows[0]["types"] == ["god"]       # prefers the id with data
+    assert read_csv(tmp_path / "out" / "rel1" / "combos.csv")[0]["unresolved"] == "Nope"
+
+
+def test_parse_pools():
+    pools, weights, descs = arammeta.parse_pools({
+        "pools": [{"id": "p1", "family": "stat", "label_en": "Ability Haste", "augs": [1300, 1001]}],
+        "champs": {"103": [["p1", 200], ["bad"]]},
+        "augs": {"1300": {"en": "Eureka", "desc_en": "Gain haste."}}})
+    assert [p["augment_id"] for p in pools] == ["1300", "1001"]
+    assert weights == [{"champion_id": "103", "pool_id": "p1", "weight": 200}]
+    assert descs == [{"augment_id": "1300", "name": "Eureka", "desc": "Gain haste."}]
+
+
+def test_previous_patch_commit(tmp_path):
+    repo = tmp_path / "r"
+    (repo / "docs" / "api").mkdir(parents=True)
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    commits = {}
+    for i, patch in enumerate(["16.22", "16.23", "16.23", "16.24", "16.24"]):
+        (repo / "docs" / "api" / "tier-list.json").write_text(json.dumps({"patch_prefix": patch, "i": i}))
+        git("add", "-A")
+        git("commit", "-q", "-m", f"c{i}")
+        commits[i] = git("rev-parse", "HEAD")
+    assert arammeta.previous_patch_commit(repo, "16.24") == (commits[2], "16.23")
+    assert arammeta.previous_patch_commit(repo, "16.22") is None       # nothing older in the history
+
+
+def test_resolve_item_and_quest_items():
+    s = make_static()
+    s.augments["1156"] = {"name": "Wooglet's Witchcap", "rarity": "prismatic", "api_name": "", "display_tags": [],
+                          "desc": "Immediate: Gain Needlessly Large Rod. Requirement: Possess Rabadon's Deathcap and "
+                                  "Zhonya's Hourglass. Reward: Gain Wooglet's Witchcap."}
+    assert resolve_item(s, "rabadon's deathcap") == AP_ITEM
+    assert resolve_item(s, "infinity") == AD_ITEM
+    assert resolve_item(s, "nothing") is None
+    assert quest_items(s, "1156") == [AP_ITEM, "3157"]
+    assert quest_items(s, "1000") == []
+
+
+def test_credit_links_to_champion_page():
+    s = make_static()
+    assert arammeta.credit(s, "0") == "Data: AramMeta (https://arammeta.com/en/champions/champ0/?ref=hexplan)"
+    assert arammeta.credit(s, "999") == arammeta.ATTRIBUTION and "?ref=hexplan" in arammeta.ATTRIBUTION
+
+
+def test_planned_build_fills_empty_slots():
+    usual = {AP_ITEM: 0.6, AD_ITEM: 0.2}
+    b = F.planned_build({AD_ITEM: 1.0}, usual, slots=5)
+    assert b[AD_ITEM] == 1.0 and b[AP_ITEM] == pytest.approx(4.0)     # 4 free slots, all from the other usual item
+    assert F.planned_build({}, usual, slots=2) == {AP_ITEM: pytest.approx(1.5), AD_ITEM: pytest.approx(0.5)}
+    assert F.planned_build({"1": 1, "2": 1, "3": 1, "4": 1, "5": 1}, usual) == {k: 1.0 for k in "12345"}

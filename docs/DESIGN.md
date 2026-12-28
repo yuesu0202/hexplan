@@ -1,6 +1,7 @@
 # hexplan design
 
-Status: Phase 0 (data probe). Last updated 2026-12-27.
+Status: phases 0-4 done on public aggregate data (section 5); results in section 6 and FINDINGS.md. Last updated
+2026-12-27.
 
 ## 1. Problem
 
@@ -87,7 +88,10 @@ Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
 | 1. Public data | Loaders for arammeta (TW) and Tencent (CN) -> CSV tables; `show` | Done (2026-12-27) |
 | 2. Baseline | Lift vs. champion average, shrunk by games, K estimated from data (`src/hexplan/model.py`) | Done |
 | 3. Context | Pick round (within-round comparison, calibrated across patches); item follow-ups for a core pair; "Upgrade X" and Weapon of Destiny item links; skill order per champion; TW vs. CN check (`analysis.py`) | Done (first version) |
-| 4. Interface | `hexplan recommend Ahri --round 2 --offered a b c` | Done (CLI) |
+| 4. Interface | `hexplan recommend Ahri --round 2 --offered a b c [--items ...] [--held ...]` | Done (CLI) |
+| 5. Category fit | Augment mechanics (descriptions + Riot augment groups) x champion (class, kit text, Riot group weights, results with similar augments) x items; tested as a shrinkage prior (`category.py`, `features.py`) | Done |
+| 6. Refresh | `hexplan refresh`: fetch all sources, find the previous patch's snapshot, analyze, recalibrate, log (`pipeline.py`) | Done |
+| 7. Combinations | Synergy = departure from additive lifts, within round, shrunk toward pool x pool. Needs pair counts: asked arammeta (draft issue); until then curated combos (arammayhem.com, editorial) and shared-mechanics hints | Waiting on data |
 
 ## 6. Results so far (2026-12-27; numbers regenerate with `hexplan analyze`, see FINDINGS.md)
 
@@ -105,8 +109,29 @@ Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
   These checks found two bugs that the real-data run alone would have hidden: a per-(champion, round) offset counted as
   round signal, and averaging per-cell reliabilities instead of pooling.
 
-Open: augment x augment and augment x item effects need match-level data, which no public source has. The plan
-output uses the two links the data does give (Upgrade augments, Weapon of Destiny) and says so.
+- **Category fit (what kind of augment, what kind of champion, what items).** Target: the champion-specific part
+  of the lift (lift minus the augment's mean on other champions). Correlations: the champion's results with the
+  other augments in the same Riot group 0.36, the champion's usual items 0.16, Riot's own offer weights 0.13,
+  champion class 0.08, ability text 0.01. Used as a prior for small samples and tested on the previous patch's
+  independent games: at 300 games it removes 34% of the estimation error versus shrinking toward 0 (29% from the
+  augment's mean alone) and the best-of-3 pick matches the next patch 71% of the time instead of 62%. Once items
+  and the data-driven group term are in, class and ability text add nothing. So the champion does matter, but
+  what carries over is how it performs with similar augments, not what its tooltip says.
+- **Curated combos agree with the data.** arammayhem.com's editorial single-augment picks sit at the 83rd
+  percentile of the champion's augments ("god"), 69th ("strong") and 43rd ("trap"). This is why the multi-augment
+  combos are shown as hints, labelled as not measured.
+
+Combinations (augment x augment): defined as the joint win rate minus the additive prediction (champion base +
+lift of A + lift of B), compared within the same pick round and shrunk toward the pool x pool level. Win rate,
+not K/D: K/D depends on role and follows from winning. No public source has pair counts. arammeta's champion
+files have an empty `sets` field, and a request for pair aggregates is drafted (not posted). Until then,
+`recommend --held` shows curated combos and shared mechanics, both labelled as unmeasured.
+
+Explicit item links the data does give: Upgrade augments, Weapon of Destiny's best item, and quest requirements
+named in the descriptions (Wooglet's Witchcap: Rabadon's Deathcap + Zhonya's Hourglass; Three Sacred Treasures;
+Steel Your Heart). With `--items`, held items fill the build and the empty slots use the champion's usual
+items. The resulting adjustment assumes the across-champion item link also holds within a game, and is labelled
+that way.
 
 Original plan, for the record:
 

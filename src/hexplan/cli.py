@@ -1,4 +1,4 @@
-"""Command line: `python -m hexplan static` and `python -m hexplan probe`."""
+"""Command line: `python -m hexplan <command>`; see README.md."""
 
 from __future__ import annotations
 
@@ -71,6 +71,12 @@ def _fetch(args) -> int:
         print(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}, rows {man['rows']}"
               f"{', skipped ' + str(man['skipped_augment_rows']) if man['skipped_augment_rows'] else ''}")
         print(f"  {arammeta.ATTRIBUTION}")
+    if args.source in ("arammayhem", "all"):
+        from .pipeline import fetch_arammayhem
+        static = load_static(args.data / "static") or download_static(args.data / "static")
+        man = fetch_arammayhem(args.data, static)
+        print(f"arammayhem: {man['rows']['combos']} curated combos (editorial, not measured), release {man['release']}"
+              f"; {man['rows_with_unresolved']} with an augment name we could not match")
     if args.source in ("tencent", "all"):
         static = load_static(args.data / "static") or download_static(args.data / "static")
         today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
@@ -104,50 +110,29 @@ def _recommend(args) -> int:
     if not cid:
         print(f"Unknown champion {args.champion!r}", file=sys.stderr)
         return 2
-    print(render(cid, args.offered, args.round, static, args.data))
+    print(render(cid, args.offered, args.round, static, args.data, items=args.items, held=args.held))
     return 0
 
 
 def _analyze(args) -> int:
-    from dataclasses import asdict
+    from .pipeline import analyze
 
-    from . import analysis
-    from .model import Model
-    from .show import latest_dir
-    from .sources import arammeta, read_json
-
-    new_dir = latest_dir(args.data / "processed" / "arammeta")
-    if not new_dir:
-        print("No arammeta data: run `python -m hexplan fetch arammeta` first.", file=sys.stderr)
-        return 2
-    import json
-
-    new = Model.load(new_dir, calibrated=False)
-    sources = [f"arammeta {new_dir.name} ({read_json(new_dir / 'manifest.json').get('commit', '')[:10]})"]
-    results = {"shrinkage": asdict(new.shrink)}
-    if args.old_commit:
-        repo = args.data / "sources" / "arammeta-repo"
-        api = arammeta.snapshot(repo, args.old_commit, args.data / "sources" / f"arammeta-{args.old_commit[:10]}")
-        man = arammeta.build_tables(api, args.data / "processed" / "arammeta", commit=args.old_commit)
-        old = Model.load(args.data / "processed" / "arammeta" / man["patch"], calibrated=False)
-        results["replication"] = rep = analysis.replication(new, old)
-        sources.append(f"arammeta {man['patch']} ({args.old_commit[:10]}, {man['games']} games)")
-        k_cal = rep["round_deviation"].get("k_round_calibrated")
-        if k_cal:
-            (new_dir / Model.CALIBRATION).write_text(json.dumps(
-                {"k_round": k_cal, "old_patch": man["patch"], "old_commit": args.old_commit,
-                 "observed_r": rep["round_deviation"]["observed_r"]}, indent=1), encoding="utf-8")
-    results["decision_impact"] = analysis.decision_impact(Model.load(new_dir))
-    if args.cn_dir:
-        results["cross_server"] = analysis.cross_server(new, analysis.load_cn_lifts(args.cn_dir))
-        sources.append(f"aramhex-data bundled in {args.cn_dir}")
-    results["sources"] = "; ".join(sources)
-    text = analysis.render(results)
-    print(text)
+    res = analyze(args.data, old_commit=args.old_commit, cn_dir=args.cn_dir, out=args.out)
+    print(res["text"])
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8")
         print(f"Saved to {args.out}")
+    return 0
+
+
+def _refresh(args) -> int:
+    from .pipeline import refresh
+
+    res = refresh(args.data, cn_dir=args.cn_dir, out=args.out, tencent=not args.skip_tencent)
+    e = res["log_entry"]
+    print(res["text"])
+    print(f"Refresh: patch {e['patch']}{' (new patch)' if e['new_patch'] else ''}; previous "
+          f"{(e['previous'] or {}).get('patch', 'not found')}; K_round {e['k_round'] and round(e['k_round'])}; "
+          f"prior {e['prior']}. Logged to {args.data / 'refresh-log.jsonl'}" + (f"; report {args.out}" if args.out else ""))
     return 0
 
 
@@ -168,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--lockfile", type=config.Path, default=None, help="path to the League client lockfile")
 
     f = sub.add_parser("fetch", help="download public Mayhem statistics and build CSV tables")
-    f.add_argument("source", choices=["arammeta", "tencent", "all"])
+    f.add_argument("source", choices=["arammeta", "arammayhem", "tencent", "all"])
 
     s = sub.add_parser("show", help="what the loaded data says about one champion")
     s.add_argument("champion", help='name or id, e.g. "Ahri" or 103')
@@ -179,12 +164,20 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("champion", help='name or id, e.g. "Ahri"')
     rc.add_argument("--offered", nargs="+", required=True, help="augment names or ids (quote names with spaces)")
     rc.add_argument("--round", type=int, choices=[1, 2, 3, 4], help="pick round (1-4); compares within that round")
+    rc.add_argument("--items", nargs="+", default=[], help="items you hold or plan (names or ids)")
+    rc.add_argument("--held", nargs="+", default=[], help="augments you already hold (names or ids)")
 
     an = sub.add_parser("analyze", help="test whether context (pick round) helps; summary statistics only")
     an.add_argument("--old-commit", help="arammeta commit of an earlier patch, for the replication test")
     an.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
     an.add_argument("--out", type=config.Path, help="also write the report here, e.g. docs/FINDINGS.md")
 
+    rf = sub.add_parser("refresh", help="per-patch routine: fetch everything, find the previous patch, analyze")
+    rf.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
+    rf.add_argument("--out", type=config.Path, default=config.Path("docs/FINDINGS.md"))
+    rf.add_argument("--skip-tencent", action="store_true", help="skip the 173 Tencent requests")
+
     args = parser.parse_args(argv)
     return {"static": _static, "probe": _probe, "diagnose": _diagnose, "fetch": _fetch,
-            "show": _show, "recommend": _recommend, "analyze": _analyze}[args.command](args)
+            "show": _show, "recommend": _recommend, "analyze": _analyze,
+            "refresh": _refresh}[args.command](args)

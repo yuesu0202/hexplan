@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .sources import read_csv, read_json
-from .sources.arammeta import ATTRIBUTION
+from .sources.arammeta import credit
 from .static import StaticData
 
 
@@ -55,7 +55,7 @@ def render(cid: str, static: StaticData, data_root: Path, top: int = 5, min_game
         man = read_json(am / "manifest.json")
         champ = next((r for r in read_csv(am / "champions.csv") if r["champion_id"] == cid), None)
         lines += ["", f"## Augments and items: TW server, patch {man['patch']}, {man.get('games') or '?'} games "
-                      f"({ATTRIBUTION})"]
+                      f"({credit(static, cid)})"]
         if champ:
             lines.append(f"Champion: {_pct(champ['wr'])} win rate over {champ['games']} player-games")
         augs = [r for r in read_csv(am / "champion_augments.csv")

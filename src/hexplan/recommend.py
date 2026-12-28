@@ -8,7 +8,7 @@ from pathlib import Path
 from .model import Model, score_offers
 from .show import latest_dir
 from .sources import read_csv, read_json
-from .sources.arammeta import ATTRIBUTION
+from .sources.arammeta import credit
 from .static import StaticData
 
 WEAPON_OF_DESTINY = "3081"
@@ -42,6 +42,21 @@ def upgrade_item(static: StaticData, augment_id: str) -> str | None:
     return max(hits)[1] if hits else None
 
 
+def quest_items(static: StaticData, augment_id: str) -> list[str]:
+    """Quest augments name the items they need: 'Requirement: Possess Rabadon's Deathcap and Zhonya's Hourglass.'"""
+    desc = (static.augments.get(augment_id) or {}).get("desc", "")
+    m = re.search(r"Requirement:\s*(.*?)(?:Reward:|$)", desc)
+    if not m:
+        return []
+    text = _norm(m.group(1))
+    hits = []
+    for iid, it in static.items.items():
+        n = _norm(it["name"])
+        if len(n) >= 5 and n in text and it.get("purchasable") and len(iid) <= 4 and it["total"] >= 2000:
+            hits.append((text.index(n), iid))
+    return [iid for _, iid in sorted(hits)]
+
+
 def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: Model) -> list[str]:
     lines = []
     am = latest_dir(data_root / "processed" / "arammeta")
@@ -55,6 +70,11 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         else:
             lines.append(f"- This augment upgrades {static.item_name(up)}, which is not among this champion's "
                          f"usual items: only take it if you plan to build it.")
+    for iid in quest_items(static, augment_id):
+        row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
+        seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
+            " (not among this champion's usual items)"
+        lines.append(f"- Quest requirement: build {static.item_name(iid)}{seen}.")
     if augment_id == WEAPON_OF_DESTINY:
         d = model.champions.get(cid, {})
         if d.get("destiny_item"):
@@ -83,45 +103,128 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
             lines.append(f"- Skills: max {o['max_order']} (most played, {float(o['win']) * 100:.1f}% over "
                          f"{o['games']} games, CN server); usual order {seqs.get(o['max_order'], '?')}")
     lines.append("- Not in public data: how items or skill order change with this specific augment (except the "
-                 "two links above).")
+                 "explicit item links above).")
     return lines
 
 
-def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, data_root: Path) -> str:
+def resolve_item(static: StaticData, query: str) -> str | None:
+    q = query.strip()
+    if q.isdigit():
+        return q if q in static.items else None
+    hits = [iid for iid, it in static.items.items() if _norm(it["name"]) == _norm(q) and it.get("purchasable")]
+    hits = hits or [iid for iid, it in static.items.items() if _norm(it["name"]).startswith(_norm(q))
+                    and it.get("purchasable")]
+    return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
+
+
+def _context(cid: str, model: Model, static: StaticData, am: Path):
+    """Category features and, if `hexplan analyze` saved one, the tested prior for this champion's cells."""
+    from .category import CategoryData, Features, prior
+    from .pipeline import CATEGORY_FILE
+
+    cat = CategoryData.load(am)
+    if not cat.pools:
+        return None, None
+    feats = Features(model, static, cat)
+    cfg = read_json(am / CATEGORY_FILE) if (am / CATEGORY_FILE).is_file() else None
+    if cfg:
+        pri = {(c, a): prior(feats, c, a, cfg["beta"]) for (c, a) in model.stats if c == cid}
+        model.set_prior(pri, cfg["k"], f"{cfg['name']} prior, tested against patch {cfg['tested_against']}")
+    return feats, cfg
+
+
+def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, data_root: Path,
+           items: list[str] | None = None, held: list[str] | None = None) -> str:
+    from . import features as F
+    from .category import mechanics_note
+    from .sources.arammayhem import ATTRIBUTION as AM_ATTRIBUTION, load_combos
+
     am = latest_dir(data_root / "processed" / "arammeta")
     if not am:
         return "No arammeta data: run `python -m hexplan fetch arammeta` first.\n"
     model = Model.load(am)
     man = read_json(am / "manifest.json")
     have = {aid for (c, aid) in model.stats if c == cid}
-    offered, lines = [], []
+    lines = []
+    offered, held_ids, item_ids = [], [], {}
     for q in offered_q:
         aid = resolve_augment(static, q, have)
-        if aid is None:
-            lines.append(f"(unknown augment {q!r})")
+        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r})"))
+    for q in held or []:
+        aid = resolve_augment(static, q, have)
+        (held_ids.append(aid) if aid else lines.append(f"(unknown held augment {q!r})"))
+    for q in items or []:
+        iid = resolve_item(static, q)
+        if iid:
+            item_ids[iid] = 1.0
         else:
-            offered.append(aid)
+            lines.append(f"(unknown item {q!r})")
+    feats, cfg = _context(cid, model, static, am)
+    planned = (F.planned_build(item_ids, feats.cat.usual_items.get(cid, {})) if feats and item_ids else None)
+    combos = [c for c in load_combos(latest_dir(data_root / "processed" / "arammayhem")) if c["champion_id"] == cid]
     res = score_offers(model, cid, offered, rnd)
     name = lambda a: static.augment_name(a)
-    head = f"# {static.champion_name(cid)}" + (f", round {rnd}" if rnd else "") + \
-           f"  (TW server, patch {man['patch']}; {ATTRIBUTION})"
-    out = [head, *lines, ""]
+    short = lambda a: name(a).split(" (")[0]
+    head = (f"# {static.champion_name(cid)}" + (f", round {rnd}" if rnd else "")
+            + f"  (TW server, patch {man['patch']}; {credit(static, cid)})")
+    out = [head, *lines]
+    if item_ids:
+        out.append("Items: " + ", ".join(static.item_name(i) for i in item_ids))
+    if held_ids:
+        out.append("Held augments: " + ", ".join(short(a) for a in held_ids))
+    out.append("")
     order = sorted(res["results"], key=lambda r: -(r["score"] if r["score"] is not None else -1e9))
+    fit_score = {}
     for r in order:
+        aid = r["augment_id"]
         score = f"{r['score']:+.1f} pp" if r["score"] is not None else "no data"
-        out.append(f"{r['verdict'].upper():<7} {name(r['augment_id'])}: {score}")
+        out.append(f"{r['verdict'].upper():<7} {name(aid)}: {score}")
         out += [f"        {why}" for why in r["reasons"]]
+        if feats:
+            if r["score"] is None and aid in feats._sum:
+                out.append(f"        on other champions it averages {feats.aug_mean(aid, cid) * 100:+.1f} pp")
+            note = mechanics_note(feats, cid, aid, planned)
+            if note:
+                out.append(f"        fits {note}")
+            aug = feats.aug.get(aid) or {}
+            build = F.build_profile(static, planned) if planned else feats.build.get(cid, {})
+            fit_score[aid] = F.fit(aug, feats.kit.get(cid, {}), feats.kit_mean) + F.fit(aug, build, feats.build_mean)
+            if planned and cfg and "items" in cfg["beta"] and aid in feats.aug:
+                dx = feats.x(cid, aid, planned)["items"] - feats.x(cid, aid)["items"]
+                adj = 100 * cfg["beta"]["items"] * dx
+                if abs(adj) >= 0.05:
+                    out.append(f"        with your items: {adj:+.1f} pp (assumption: the across-champion link "
+                               "between item style and augment value also holds within a game)")
+            for h in held_ids:
+                both = F.shared(aug, feats.aug.get(h) or {})
+                if both:
+                    out.append(f"        with {short(h)}: both use {', '.join(both)} (hypothesis from the "
+                               "descriptions, not measured)")
+        for c in combos:
+            if aid in c["augment_ids"] and (len(c["augment_ids"]) == 1 or set(held_ids) & set(c["augment_ids"])):
+                others = [short(a) for a in c["augment_ids"] if a != aid]
+                tag = "/".join(c["types"]) or "listed"
+                out.append(f"        curated combo ({tag}){' with ' + ' + '.join(others) if others else ''}: "
+                           "editorial, not measured")
     if res["best"]:
         out.append("")
         advice = res["advice"]
         for aid in [res["best"], *res.get("ties", [])]:
-            advice = advice.replace(aid, name(aid).split(" (")[0])
+            advice = advice.replace(aid, short(aid))
         out.append(advice[0].upper() + advice[1:])
+        if res.get("ties") and fit_score:
+            tied = [res["best"], *res["ties"]]
+            pick = max(tied, key=lambda a: fit_score.get(a, 0.0))
+            out.append(f"Tie-break by mechanics fit with the champion and {'your' if item_ids else 'its usual'} "
+                       f"items: {short(pick)}")
         out.append("")
-        out.append("Plan with " + name(res["best"]).split(" (")[0] + ":")
+        out.append("Plan with " + short(res["best"]) + ":")
         out += plan(cid, res["best"], static, data_root, model)
     sh = model.shrink
     k_round = "inf (rounds add nothing)" if sh.k_round == float("inf") else f"{sh.k_round:.0f}"
-    out += ["", f"Shrinkage from data: K_aug = {sh.k_aug:.0f} games, K_round = {k_round} games "
-                f"({sh.k_round_source})"]
+    shrink = (f"K = {model.k_prior:.0f} games toward the {model.prior_source}" if model.k_prior
+              else f"K_aug = {sh.k_aug:.0f} games toward 0")
+    out += ["", f"Shrinkage: {shrink}; K_round = {k_round} games ({sh.k_round_source})"]
+    if combos:
+        out.append(AM_ATTRIBUTION)
     return "\n".join(out) + "\n"

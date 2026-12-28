@@ -1,7 +1,8 @@
 import pytest
 
 from hexplan import config
-from hexplan.static import find_queue, load_static, parse_augments, parse_champions, parse_items, StaticData
+from hexplan.static import (augment_descriptions, find_queue, load_static, parse_augments, parse_champion_info,
+                            parse_champions, parse_items, plain, StaticData)
 
 
 def test_routing():
@@ -41,13 +42,32 @@ def test_find_queue():
 
 
 def test_parsers():
-    aug = parse_augments([{"id": 1001, "augmentNameId": "ARAM_ImTheJuggernaut", "nameTRA": "Titan's Resolve",
-                           "rarity": "kPrismatic"}])
-    assert aug == {"1001": {"name": "Titan's Resolve", "api_name": "ARAM_ImTheJuggernaut", "rarity": "prismatic"}}
+    raw = [{"id": 1001, "augmentNameId": "ARAM_ImTheJuggernaut", "nameTRA": "Titan's Resolve",
+            "rarity": "kPrismatic", "augmentDisplayTags": ["kResilience"]},
+           {"id": 1300, "augmentNameId": "ARAM_Eureka", "nameTRA": "Eureka", "rarity": "kPrismatic"}]
+    strings = {"kiwi_aram_eureka_summary": "Gain <scaleAbilityHaste>Ability Haste</scaleAbilityHaste> equal to "
+                                           "<scaleAP>@APToHasteConversion*100@% Ability Power</scaleAP>.",
+               "kiwi_augment_imthejuggernaut_name": "Titan's Resolve",
+               "kiwi_augment_imthejuggernaut_summary": "Gain stacks.<br>Gain Armor."}
+    desc = augment_descriptions(raw, strings)
+    assert desc == {"1300": "Gain Ability Haste equal to #% Ability Power.",     # by internal name
+                    "1001": "Gain stacks. Gain Armor."}                         # by display name
+    aug = parse_augments(raw[:1], desc)
+    assert aug == {"1001": {"name": "Titan's Resolve", "api_name": "ARAM_ImTheJuggernaut", "rarity": "prismatic",
+                            "display_tags": ["Resilience"], "desc": "Gain stacks. Gain Armor."}}
     items = parse_items({"data": {"3118": {"name": "Malignance", "gold": {"total": 2700, "purchasable": True},
-                                           "tags": ["SpellDamage"], "from": ["1052"]}}})
+                                           "tags": ["SpellDamage"], "from": ["1052"],
+                                           "stats": {"FlatMagicDamageMod": 90, "FlatHPPoolMod": 0},
+                                           "description": "<stats>90 Ability Power</stats>"}}})
     assert items["3118"] == {"name": "Malignance", "total": 2700, "purchasable": True, "tags": ["SpellDamage"],
-                             "into": [], "from": ["1052"]}
+                             "into": [], "from": ["1052"], "stats": {"FlatMagicDamageMod": 90},
+                             "desc": "90 Ability Power"}
+    info = parse_champion_info({"data": {"Ahri": {"key": "103", "id": "Ahri", "tags": ["Mage"], "partype": "Mana",
+                                                  "stats": {"attackrange": 550}, "info": {"magic": 8},
+                                                  "passive": {"description": "Ahri heals."},
+                                                  "spells": [{"description": "Deals magic damage."}]}}})
+    assert info["103"]["range"] == 550 and info["103"]["spells"] == {"Q": "Deals magic damage."}
+    assert plain("a<br>b @X@ <i>c</i>") == "a b # c"
     assert parse_champions({"data": {"Ahri": {"key": "103", "name": "Ahri"}}}) == {"103": "Ahri"}
 
 

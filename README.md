@@ -25,17 +25,23 @@ uv run pytest
 # Champions, items, augments and the Mayhem queue id. No key needed.
 uv run python -m hexplan static
 
+# Once per patch: static data, every source, previous-patch lookup, analysis, calibration, docs/FINDINGS.md,
+# and one line in data/refresh-log.jsonl. --skip-tencent skips the 173 Tencent requests.
+uv run python -m hexplan refresh --cn-dir ..\aramhex\lolhex\data\bundled
+
 # Public Mayhem statistics -> CSV tables in data/processed/<source>/<patch or date>/. No key needed.
-uv run python -m hexplan fetch all          # or: fetch arammeta / fetch tencent
+uv run python -m hexplan fetch all          # or: fetch arammeta / fetch arammayhem / fetch tencent
 
 # What the data says about one champion: augments by pick round, item groups, skill order.
 uv run python -m hexplan show Ahri
 
-# Rank the offered augments (optionally for a pick round 1-4) and show the plan for the pick.
+# Rank the offered augments (optionally for a pick round 1-4) and show the plan for the pick. --items and --held
+# add how each augment fits your build and the augments you hold (hypotheses, labelled as such).
 uv run python -m hexplan recommend Ahri --round 2 --offered "Wooglet's Witchcap" "Infinite Recursion" Eureka
+uv run python -m hexplan recommend Ahri --round 3 --offered Eureka "Mystic Punch" --items "Rabadon's Deathcap" --held "Infinite Recursion"
 
-# Test whether context helps: replication across patches, decision impact, TW vs CN. Writes docs/FINDINGS.md and
-# the round calibration that `recommend` uses. 0a87e1e2b = last arammeta snapshot of patch 16.23.
+# The analysis step of refresh on its own: replication across patches, round calibration, category fit, curated
+# combos, TW vs CN. 0a87e1e2b = last arammeta snapshot of patch 16.23 (refresh finds it by itself).
 uv run python -m hexplan analyze --old-commit 0a87e1e2b --cn-dir ..\aramhex\lolhex\data\bundled --out docs/FINDINGS.md
 
 # Riot API checks (need a key): what match-v5 returns, and whether it serves your Mayhem games.
@@ -48,10 +54,14 @@ Everything goes to `data/` (gitignored).
 | Source | Fetched how | Tables |
 |---|---|---|
 | arammeta (TW) | one shallow, sparse `git clone` of its GitHub repo (no load on arammeta.com) | `champions`, `champion_augments` (with round 1-4 splits), `champion_items`, `item_groups` |
+| arammeta (TW) | same clone: Riot's augment groups (`augment-pools.json`) | `augment_pools`, `pool_weights`, `augment_descriptions` |
 | Tencent (CN) | one request per champion, one at a time, cached per day | `skill_orders`, `skill_sequences`, `core_builds`, `items`, `augments` |
+| arammayhem.com | two requests per refresh, cached per data release | `combos` (editorial combos with tags such as god / strong / trap; not measured) |
+| CommunityDragon, Data Dragon | `static`: string table (augment descriptions), item stats, champion classes and ability text | `data/static/static.json` |
 
-The tables are for research use. Don't republish them: arammeta's terms forbid republishing raw tables, Tencent
-publishes no license, and Riot asks developers not to publish Mayhem win rates.
+The tables are for research use. Don't republish arammeta or Tencent tables: arammeta's terms forbid republishing
+raw tables, Tencent publishes no license, and Riot asks developers not to publish Mayhem win rates. arammayhem.com's
+data is CC BY 4.0.
 
 ## Getting a Riot API key
 
@@ -69,11 +79,14 @@ the puuid.
 
 - Augment and item statistics: **Data: [AramMeta](https://arammeta.com/?ref=hexplan)**
   ([github.com/Lanternko/ARAM-Mayhem-Database](https://github.com/Lanternko/ARAM-Mayhem-Database)). Used as input
-  under its data use terms. AramMeta does not endorse this project.
+  under its data use terms. AramMeta does not endorse this project. `recommend` and `show` link each champion's
+  arammeta page with `?ref=hexplan`.
+- Curated combos: **[Data: arammayhem.com](https://arammayhem.com/data/)** (CC BY 4.0).
 - Skill order and builds: Tencent's public League statistics (101.qq.com).
 - The idea builds on [aramhex](https://github.com/czgreat/aramhex) (MIT), which scores Mayhem augments by
   per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`.
-- Augment names: [CommunityDragon](https://www.communitydragon.org/). Items and champions: Riot Data Dragon.
+- Augment names and descriptions: [CommunityDragon](https://www.communitydragon.org/). Items and champions: Riot
+  Data Dragon.
 
 hexplan isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially
 involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or

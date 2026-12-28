@@ -155,13 +155,14 @@ def render(results: dict) -> str:
     rep, imp = results.get("replication"), results["decision_impact"]
     f = lambda x: "n/a" if x is None else f"{x:.2f}"
     lines = ["# hexplan findings", "", f"Generated from: {results['sources']}", "",
-             "## Shrinkage estimated from the data (16.24, TW)",
+             f"## Shrinkage estimated from the data ({results.get('new_patch', '?')}, TW)",
              f"- Augment lift: tau = {math.sqrt(max(sh['tau2_aug'], 0)) * 100:.2f} pp, K_aug = {sh['k_aug']:.0f} games "
              f"({sh['cells_aug']} cells). aramhex uses a fixed k = 300.",
              f"- Pick-round deviation: tau = {math.sqrt(max(sh['tau2_round'], 0)) * 100:.2f} pp, "
              f"K_round = {sh['k_round']:.0f} games ({sh['cells_round']} cells)."]
     if rep:
-        lines += ["", f"## Replication: 16.23 -> 16.24 (cells with >= {rep['min_games']} games in both)",
+        lines += ["", f"## Replication: {results.get('old_patch', '?')} -> {results.get('new_patch', '?')} "
+                      f"(cells with >= {rep['min_games']} games in both)",
                   f"- Overall lift: r = {f(rep['lift']['observed_r'])} observed vs {f(rep['lift']['predicted_r'])} "
                   f"predicted ({rep['lift']['cells']} cells)",
                   f"- Round deviation: r = {f(rep['round_deviation']['observed_r'])} observed vs "
@@ -182,5 +183,99 @@ def render(results: dict) -> str:
                   f"- Champion x augment lift: r = {f(cs['r'])} ({cs['cells']} cells)",
                   f"- Same sign when both lifts exceed 2 pp: {f(cs['same_sign_share_when_both_over_2pp'])} "
                   f"({cs['cells_over_2pp']} cells)"]
-    lines += ["", "Data: AramMeta (https://arammeta.com/); aramhex-data (CC BY-NC 4.0)."]
+    lines += render_category(results.get("category"), results.get("old_patch", "?"))
+    lines += render_curated(results.get("curated"))
+    lines += ["", "Data: AramMeta (https://arammeta.com/?ref=hexplan); aramhex-data (CC BY-NC 4.0); "
+                  "curated combos: Data: arammayhem.com (https://arammayhem.com/data/, CC BY 4.0)."]
     return "\n".join(lines) + "\n"
+
+
+PRED_LABEL = {"kit": "champion kit (passive + abilities text)", "class": "champion class and range (Riot tags)", "items": "champion's usual items",
+              "pool_weight": "Riot's offer weight for the augment's groups", "pool_data":
+              "champion's results with the other augments in the same Riot groups (leave-one-out)"}
+EST_LABEL = {"zero": "toward 0 (before)", "augment": "toward the augment's mean on other champions",
+             "category": "toward augment mean + category fit", "category_text_only": "toward augment mean + champion/item fit only"}
+
+
+def render_category(cat: dict | None, old_patch: str) -> list[str]:
+    if not cat:
+        return []
+    f = lambda x: "n/a" if x is None else f"{x:.2f}"
+    out = ["", "## Category fit: what explains an augment being better on one champion than on others",
+           "Correlation with the champion-specific part of the lift (lift minus the augment's mean on other "
+           "champions), cells with >= 1000 games:"]
+    out += [f"- {PRED_LABEL[k]}: r = {f(v)}" for k, v in cat["predictor_r"].items()]
+    sim = cat.get("simulated") or {}
+    if sim.get("cells"):
+        out += ["", f"Small samples, tested against {old_patch} (independent games): {sim['cells']} cells with >= 3000 "
+                    "games are cut down to n games, then each estimator predicts the old patch's lift. Cells: share of "
+                    "the estimation error removed versus shrinking toward 0 / how often the best of 3 same-rarity "
+                    "offers matches the old patch's best.", "",
+                "| games | " + " | ".join(EST_LABEL.values()) + " |",
+                "|---|" + "---|" * len(EST_LABEL)]
+        for n in (100, 300, 1000):
+            r = sim.get(n)
+            if r:
+                out.append(f"| {n} | " + " | ".join(
+                    f"{r['error_removed_vs_zero'].get(k, 0) * 100:.0f}% / {r['pick_agreement'].get(k, 0) * 100:.0f}%"
+                    for k in EST_LABEL) + " |")
+    if cat.get("test_cells"):
+        ex = cat["excess_mse"]
+        out += ["", f"Naturally thin cells (< 1500 games in the new patch, >= 2000 in {old_patch}): {cat['test_cells']} "
+                    "cells. Error removed versus toward 0: "
+                + ", ".join(f"{k} {(1 - ex[k] / ex['zero']) * 100:.0f}%" for k in EST_LABEL if k != "zero")
+                + "; same pick: " + ", ".join(f"{k} {v * 100:.0f}%" for k, v in cat["pick_agreement"].items())]
+    used = cat.get("used")
+    if used:
+        out.append(f"- `recommend` shrinks toward: {EST_LABEL[used['name']]} (K = {used['k']:.0f} games); "
+                   "coefficients: " + ", ".join(f"{k} {v:+.3f}" for k, v in used["beta"].items()))
+    return out
+
+
+def curated_check(model: Model, combos: list[dict]) -> dict:
+    """How do editorial labels line up with the measured lift? For single-augment combos, the percentile of the
+    augment's lift among that champion's augments of the same rarity (>= 300 games)."""
+    by_cr: dict[tuple[str, str], list[float]] = {}
+    for (c, a), s in model.stats.items():
+        if s.overall.games >= 300:
+            by_cr.setdefault((c, s.rarity), []).append(model.overall_lift(s))
+    out: dict[str, dict] = {}
+    for combo in combos:
+        if len(combo["augment_ids"]) != 1:
+            continue
+        s = model.stats.get((combo["champion_id"], combo["augment_ids"][0]))
+        if not s or s.overall.games < 300:
+            continue
+        pool = by_cr.get((s.champion_id, s.rarity), [])
+        if len(pool) < 5:
+            continue
+        lift = model.overall_lift(s)
+        pct = sum(x < lift for x in pool) / len(pool)
+        for t in combo["types"] or ["(none)"]:
+            d = out.setdefault(t, {"n": 0, "pct": 0.0, "lift": 0.0})
+            d["n"] += 1
+            d["pct"] += pct
+            d["lift"] += lift
+    for d in out.values():
+        d["pct"] /= d["n"]
+        d["lift"] /= d["n"]
+    multi = sum(1 for c in combos if len(c["augment_ids"]) > 1)
+    return {"single": out, "multi_combos": multi, "combos": len(combos)}
+
+
+def _ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def render_curated(cur: dict | None) -> list[str]:
+    if not cur or not cur.get("single"):
+        return []
+    out = ["", "## Curated combos (arammayhem.com, editorial, not measured) against the measured lift",
+           "Single-augment combos: mean percentile of the augment's lift among the champion's augments of the same "
+           "rarity (50th = typical), and mean lift:"]
+    for t, d in sorted(cur["single"].items(), key=lambda kv: -kv[1]["pct"]):
+        out.append(f"- {t}: {_ordinal(round(d['pct'] * 100))} percentile, {d['lift']:+.1f} pp ({d['n']} combos)")
+    out.append(f"- {cur['multi_combos']} of {cur['combos']} combos have 2+ augments. Their synergy cannot be measured "
+               "with public data (no pair counts), so `recommend --held` shows them as unverified hints.")
+    return out

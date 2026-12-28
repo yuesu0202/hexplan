@@ -75,6 +75,9 @@ class Model:
         self.round_base = self._round_bases()
         self.round_offset = self._round_offsets()
         self.shrink = estimate_shrinkage(self)
+        self.prior: dict[tuple[str, str], float] = {}   # set_prior: shrink toward these instead of 0
+        self.k_prior: float | None = None
+        self.prior_source = ""
 
     CALIBRATION = "calibration.json"
 
@@ -151,10 +154,21 @@ class Model:
         d = self._raw_dev(s, rnd)
         return None if d is None else d - self.round_offset.get((s.champion_id, rnd), 0.0)
 
+    def set_prior(self, prior: dict[tuple[str, str], float], k: float, source: str) -> None:
+        """Shrink these cells toward prior (win-rate units, e.g. the augment's mean lift on other champions plus
+        category fit, see category.py) with strength k, instead of toward 0 with K_aug."""
+        self.prior.update(prior)
+        self.k_prior = k
+        self.prior_source = source
+
     # --- scores, in percentage points ---
     def overall_lift(self, s: AugmentStats) -> float:
         raw = s.overall.win - self.champions[s.champion_id]["win"]
-        return 100 * raw * s.overall.games / (s.overall.games + self.shrink.k_aug)
+        n = s.overall.games
+        p = self.prior.get((s.champion_id, s.augment_id))
+        if p is not None and self.k_prior and not math.isinf(self.k_prior):
+            return 100 * (p + (raw - p) * n / (n + self.k_prior))
+        return 100 * raw * n / (n + self.shrink.k_aug)
 
     def round_lift(self, s: AugmentStats, rnd: int) -> tuple[float, float]:
         """(score, weight given to the round-specific deviation)."""
@@ -217,8 +231,10 @@ def score_offers(model: Model, champion_id: str, offered: list[str], rnd: int | 
                 r["reasons"].append(f"never taken in round {rnd}; using the overall lift")
         else:
             r["score"] = round(overall, 2)
+        p = model.prior.get((champion_id, aid))
+        toward = f" toward {p * 100:+.1f} (prior)" if p is not None and model.k_prior else ""
         r["reasons"].append(f"overall: {s.overall.win * 100:.1f}% over {int(s.overall.games)} games, "
-                            f"lift {overall:+.1f} pp after shrinkage")
+                            f"lift {overall:+.1f} pp after shrinkage{toward}")
         if s.overall.games < LOW_SAMPLE:
             r["low_sample"] = True
             r["reasons"].append(f"only {int(s.overall.games)} games in total: treat as a guess")

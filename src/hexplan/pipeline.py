@@ -1,0 +1,133 @@
+"""`hexplan analyze` and `hexplan refresh`.
+
+refresh = the per-patch routine: static data -> fetch every source -> find arammeta's last snapshot of the previous
+patch -> analyze (replication, round calibration, category fit, curated combos, TW vs CN) -> docs/FINDINGS.md and the
+calibration files `recommend` reads -> one line in data/refresh-log.jsonl.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import analysis
+from .category import CategoryData, Features, evaluate
+from .model import Model
+from .show import latest_dir
+from .sources import arammayhem, arammeta, read_json
+
+CATEGORY_FILE = "category.json"
+
+
+def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = None, out: Path | None = None,
+            log=print) -> dict:
+    from .static import load_static, download_static
+
+    new_dir = latest_dir(data / "processed" / "arammeta")
+    if not new_dir:
+        raise SystemExit("No arammeta data: run `python -m hexplan fetch arammeta` first.")
+    static = load_static(data / "static") or download_static(data / "static")
+    new = Model.load(new_dir, calibrated=False)
+    new_man = read_json(new_dir / "manifest.json")
+    sources = [f"arammeta {new_dir.name} ({new_man.get('commit', '')[:10]})"]
+    results = {"shrinkage": asdict(new.shrink), "new_patch": new_dir.name}
+    old = None
+    if old_commit:
+        repo = data / "sources" / "arammeta-repo"
+        api = arammeta.snapshot(repo, old_commit, data / "sources" / f"arammeta-{old_commit[:10]}")
+        man = arammeta.build_tables(api, data / "processed" / "arammeta", commit=old_commit)
+        old = Model.load(data / "processed" / "arammeta" / man["patch"], calibrated=False)
+        results["old_patch"] = man["patch"]
+        results["replication"] = rep = analysis.replication(new, old)
+        sources.append(f"arammeta {man['patch']} ({old_commit[:10]}, {man['games']} games)")
+        k_cal = rep["round_deviation"].get("k_round_calibrated")
+        if k_cal:
+            (new_dir / Model.CALIBRATION).write_text(json.dumps(
+                {"k_round": k_cal, "old_patch": man["patch"], "old_commit": old_commit,
+                 "observed_r": rep["round_deviation"]["observed_r"]}, indent=1), encoding="utf-8")
+        log("replication and round calibration done")
+    results["decision_impact"] = analysis.decision_impact(Model.load(new_dir))
+    cat = CategoryData.load(new_dir)
+    if cat.pools and old is not None:
+        feats = Features(new, static, cat)
+        ev = evaluate(feats, old)
+        sim300 = (ev.get("simulated") or {}).get(300, {}).get("error_removed_vs_zero", {})
+        name = "category" if sim300.get("category", 0) >= sim300.get("augment", 0) else "augment"
+        if sim300.get(name, 0) > 0:
+            used = {"name": name, "beta": ev["fits"][name]["beta"], "k": ev["fits"][name]["k"],
+                    "tested_against": results["old_patch"], "error_removed_at_300_games": sim300[name]}
+            (new_dir / CATEGORY_FILE).write_text(json.dumps(used, indent=1), encoding="utf-8")
+            ev["used"] = used
+        results["category"] = ev
+        log("category fit done")
+    combos = arammayhem.load_combos(latest_dir(data / "processed" / "arammayhem"))
+    if combos:
+        results["curated"] = analysis.curated_check(new, combos)
+        sources.append(f"arammayhem combos ({len(combos)})")
+    if cn_dir:
+        results["cross_server"] = analysis.cross_server(new, analysis.load_cn_lifts(cn_dir))
+        sources.append(f"aramhex-data bundled in {cn_dir}")
+    results["sources"] = "; ".join(sources)
+    text = analysis.render(results)
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    results["text"] = text
+    return results
+
+
+def fetch_arammayhem(data: Path, static) -> dict:
+    am = latest_dir(data / "processed" / "arammeta")
+    prefer: dict[str, set[str]] = {}
+    if am:
+        from .sources import read_csv
+        for r in read_csv(am / "champion_augments.csv"):
+            prefer.setdefault(r["champion_id"], set()).add(r["augment_id"])
+    raw = arammayhem.fetch(data / "sources" / "arammayhem")
+    return arammayhem.build_tables(raw, data / "processed" / "arammayhem", static, prefer)
+
+
+def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, tencent: bool = True,
+            log=print) -> dict:
+    from datetime import timedelta
+
+    from .sources import tencent as tc
+    from .static import download_static
+
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    before = latest_dir(data / "processed" / "arammeta")
+    static = download_static(data / "static")
+    log(f"static: Data Dragon {static.version}, {len(static.augments)} augments")
+    repo = data / "sources" / "arammeta-repo"
+    commit = arammeta.sync_repo(repo)
+    man = arammeta.build_tables(repo / "docs" / "api", data / "processed" / "arammeta", commit)
+    log(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}")
+    am_man = fetch_arammayhem(data, static)
+    log(f"arammayhem: {am_man['rows']['combos']} curated combos ({am_man['release']})")
+    tc_man = None
+    if tencent:
+        today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+        raw, failed = tc.fetch_all(sorted(static.champions, key=int), data / "sources" / "tencent" / today_cn)
+        tc_man = tc.build_tables(raw, data / "processed" / "tencent", failed)
+        log(f"tencent: stats date {tc_man['stat_date']}, {tc_man['champions']} champions")
+    prev = arammeta.previous_patch_commit(repo, man["patch"])
+    if prev:
+        log(f"previous patch {prev[1]}: last arammeta snapshot {prev[0][:10]}")
+    else:
+        log("previous patch: not found in the fetched history; skipping replication and calibration")
+    results = analyze(data, old_commit=prev[0] if prev else None, cn_dir=cn_dir, out=out, log=log)
+    entry = {"started": started, "patch": man["patch"], "commit": commit, "games": man["games"],
+             "new_patch": bool(before is None or before.name != man["patch"]),
+             "previous": {"patch": prev[1], "commit": prev[0]} if prev else None,
+             "static_version": static.version, "arammayhem_release": am_man["release"],
+             "tencent_date": tc_man["stat_date"] if tc_man else None,
+             "k_round": json.loads((data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION)
+                                   .read_text(encoding="utf-8")).get("k_round")
+             if (data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION).is_file() else None,
+             "prior": (results.get("category") or {}).get("used", {}).get("name")}
+    with open(data / "refresh-log.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+    results["log_entry"] = entry
+    return results
