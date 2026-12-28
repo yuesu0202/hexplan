@@ -1,0 +1,14 @@
+# secrets
+.env
+
+# collected data (contains other players' Riot IDs; never publish)
+data/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/

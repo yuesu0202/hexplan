@@ -1,0 +1,114 @@
+# hexplan design
+
+Status: Phase 0 (data probe). Last updated 2026-12-27.
+
+## 1. Problem
+
+In ARAM: Mayhem (queue 2400) a player picks augments (silver, gold, prismatic) during the game. The right pick
+depends on more than the champion:
+
+- the augments already held (a prismatic picked earlier changes what works next),
+- the items built or planned (an on-hit augment wants on-hit items),
+- how the champion is played (which ability to max).
+
+And the pick changes what to buy and level next.
+
+Existing tools such as [aramhex](https://github.com/czgreat/aramhex) score each offered augment on its own: the
+champion's win rate with that augment, smoothed toward the champion's baseline
+(`smoothed = (win*games + base*k) / (games + k)`, k = 300, score = smoothed - base). They ignore held augments,
+items and skill order. The exceptions are item hints for Weapon of Destiny and per-ability stats for the Pentakill
+cards. Their public data (`aramhex-data`, CC BY-NC 4.0, Chinese server) is aggregated per (champion, augment), so it
+cannot answer conditional questions.
+
+## 2. Goal
+
+Given champion `c`, held augments `H`, items so far `I` and the offered augments `A`, recommend an augment **and
+the plan that goes with it**:
+
+```
+score(a) = max over plans b of  P(win | c, H + {a}, I, b, context)
+plan(a)  = the b that achieves it: next core items in order + ability max order
+```
+
+`context` = patch, game length, and a skill proxy (Mayhem is unranked).
+
+## 3. Data
+
+**Update 2026-12-27: the Riot API does not serve Mayhem.** match-v5 leaves queue 2400 out of match lists and
+returns 403 by id (tested on 20 of our own games). Riot says this is intended ([developer-relations
+#1109](https://github.com/RiotGames/developer-relations/issues/1109), closed). Riot also asks developers not to
+publish Mayhem win rates (quoted in arammayhem.com's data terms). Public Mayhem data found so far:
+
+| Source | Server | Size / date | What it has | Terms |
+|---|---|---|---|---|
+| [arammeta](https://github.com/Lanternko/ARAM-Mayhem-Database) (`arammeta.com/api/...`) | TW | ~4.27M games on 16.24, current patch only | champion x augment win rate, **by pick round**; champion x item, item pairs, item groups with conditional options, boots, spells, augment categories | Input to own tools OK; visible "Data: AramMeta" link; don't republish raw tables; a few requests per patch |
+| [aramhex-data](https://github.com/czgreat/aramhex-data) | CN | 16.24, to 2026-12-23 | champion x augment (by score band), core 3-item builds, Weapon of Destiny items, summoner spells | CC BY-NC 4.0 |
+| Tencent official (`mlol.qt.qq.com/.../fuwen_hero_rank`) | CN | daily (checked 2026-12-27) | per champion: augment tiers + pick, builds with win rates, **skill max order + level-up sequences with games and win rates** | No license stated (Tencent's) |
+| [arammayhem.com/data](https://arammayhem.com/data/) | not stated | 26.10-26.24 | champion and augment **pick rates only**, combos, items | CC BY 4.0 |
+
+Riot's public patch name 26.24 = game version 16.24.
+
+None of these is match level, so conditional effects (augment x augment, augment x item, augment x skill order) can
+only be approximated from the marginals they publish (see section 4). The original plan for the Riot API follows.
+
+Per player per match: champion, augments (ideally in pick order), item purchases in order (timeline
+`ITEM_PURCHASED` / `ITEM_UNDO`), ability level-ups (`SKILL_LEVEL_UP`), win, game length, patch.
+
+| Source | What it gives | Limits |
+|---|---|---|
+| Riot API match-v5 + timeline (global) | Everything above, if `playerAugmentN` is filled for queue 2400 | Dev key: 24 h, 20 req/s, 100 req/2 min. Each match = 2 calls (match + timeline) |
+| CommunityDragon `cherry-augments.json` | Augment ids, names, rarity (shared with Arena) | Unofficial |
+| Data Dragon | Items, champions | Item ids in Mayhem may include 77xxxx variants |
+| aramhex-data | Chinese-server aggregates, for comparison only | Non-commercial; not match-level |
+
+Collection plan (Phase 1): snowball crawl. Start from seed players, take their queue-2400 match ids, then the other
+9 players in each match, and so on. Store raw JSON, then extract to tables (see `src/hexplan/extract.py`).
+At 100 calls per 2 minutes that is about 1,500 matches/hour, ~36k/day, on a personal key.
+
+## 4. Pitfalls and what we do
+
+1. **Sparsity.** Champion x augment pairs x items is huge. Back off from specific to general estimates
+   (c, a, a') -> (c, a) -> (a), or use a model that learns low-rank interactions.
+2. **Survivorship in augments.** Longer games give more augment rounds. Control for game length and the number of
+   augments held; compare like with like.
+3. **We only see picks, not offers.** We don't know which three cards were offered, and stronger players may favour
+   some augments. Control for a skill proxy (for example the players' Summoner's Rift rank via league-v4).
+4. **Items are an outcome too.** Winners have more gold and finish more items. Use the order of the first 2-3 core
+   items, not the final inventory.
+5. **Patches.** Augments and items change every patch. Train per patch, or weight recent patches.
+
+## 5. Plan
+
+Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
+
+| Phase | Work | Status |
+|---|---|---|
+| 0. Probe | `probe` and `diagnose` on our own games | Done: match-v5 refuses Mayhem |
+| 1. Public data | Loaders for arammeta (TW) and Tencent (CN) -> CSV tables; `show` | Done (2026-12-27) |
+| 2. Baseline | aramhex-style score (lift vs. champion average, shrunk by games) on arammeta | Next |
+| 3. Context | Use what the aggregates allow: round-dependent augment value (round splits), item follow-ups given a core pair (item groups), augment category fit, skill order per champion; check TW vs. CN agreement | |
+| 4. Interface | CLI `recommend --champion Ahri --round 2 --offered a,b,c` | |
+
+Original plan, for the record:
+
+| Phase | Work | Done when |
+|---|---|---|
+| 0. Probe | `hexplan probe` on your own recent games | The open questions below are answered |
+| 1. Pipeline | Crawler, raw store, extraction to Parquet/DuckDB, dedupe, remake filter | 10k+ matches on one patch |
+| 2. Baseline | Re-create aramhex's smoothed delta on our data | Baseline numbers per champion |
+| 3. Models | (a) build + max order per (champion, augment set), with back-off; (b) augment pick model with interactions | Beats the baseline on held-out matches (log loss, calibration) |
+| 4. Interface | CLI: `recommend --champion Ahri --held ... --offered a,b,c`; later maybe an overlay | Usable during a game |
+
+## 6. Open questions (Phase 0 answers these)
+
+1. Does match-v5 fill `playerAugment1..6` for queue 2400?
+2. Is the field order the order the augments were picked? (Check against games you remember.)
+3. Is there an augment-selection event in the timeline?
+4. Which item ids appear in Mayhem timelines, and do 77xxxx ids need mapping to base ids?
+5. Are `SKILL_LEVEL_UP` events present for every player?
+
+## 7. Rules
+
+- The API key is only in `.env` or `RIOT_API_KEY`; never logged or committed.
+- Raw data includes other players' Riot IDs. It stays in `data/` (gitignored); extracted records keep only the puuid.
+- Any in-game overlay must be checked against Riot's developer policies first.
