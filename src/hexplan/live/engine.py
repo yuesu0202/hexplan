@@ -181,7 +181,7 @@ class Recommender:
         out["pick"] = out["tie_break"] or out["best"]
         out["reason"] = _reason(out, res)
         if out["pick"]:
-            lines = R.plan(cid, out["pick"], st, self.data_root, self.model)
+            lines = R.plan(cid, out["pick"], st, self.data_root, self.model, owned=items)
             out["plan"] = [self.localize(ln[2:] if ln.startswith("- ") else ln) for ln in lines
                            if not ln.startswith("- Not in public data")]
         text = credit(st, cid)

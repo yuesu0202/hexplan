@@ -63,8 +63,9 @@ def placement(cards_right: int | None, left: int, width: int, height: int) -> tu
 def short_plan(plan: list[str], limit: int = 4) -> list[str]:
     """Item links first (quest, upgrade, Weapon of Destiny), then the first item group and the skill order, each
     shortened to fit the small window."""
-    links = [p for p in plan if not p.startswith(("Items (", "Skills:"))]
-    items = [p for p in plan if p.startswith("Items (")][:1]
+    item_heads = ("Items (", "Next item (", "Finish the core (")
+    links = [p for p in plan if not p.startswith(item_heads + ("Skills:",))]
+    items = [p for p in plan if p.startswith(item_heads)][:1]
     skills = [p for p in plan if p.startswith("Skills:")]
     out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items]
     for p in skills:

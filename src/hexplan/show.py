@@ -37,6 +37,11 @@ def _f(x):
         return None
 
 
+def _or(x, default):
+    """x unless it is missing (None); 0.0 is a value."""
+    return default if x is None else x
+
+
 def _pct(x) -> str:
     v = _f(x)
     return f"{v * 100:.1f}%" if v is not None else "-"
@@ -61,7 +66,7 @@ def render(cid: str, static: StaticData, data_root: Path, top: int = 5, min_game
         augs = [r for r in read_csv(am / "champion_augments.csv")
                 if r["champion_id"] == cid and (_f(r["games"]) or 0) >= min_games]
         for rarity in ("prismatic", "gold", "silver"):
-            rows = sorted((r for r in augs if r["rarity"] == rarity), key=lambda r: -(_f(r["lcb"]) or -1))[:top]
+            rows = sorted((r for r in augs if r["rarity"] == rarity), key=lambda r: -_or(_f(r["lcb"]), -1))[:top]
             if not rows:
                 continue
             lines.append(f"\n{rarity.title()} (best by lower confidence bound, >= {min_games} games; "
@@ -81,7 +86,7 @@ def render(cid: str, static: StaticData, data_root: Path, top: int = 5, min_game
             g = rows[0]
             core = " + ".join(static.item_name(i) for i in g["core"].split("+") if i)
             lines.append(f"- {g['group_name']}: {core}  ({_pct(g['group_wr'])}, {g['group_games']} games)")
-            for o in sorted(rows, key=lambda o: -(_f(o["option_lcb"]) or -1))[:3]:
+            for o in sorted(rows, key=lambda o: -_or(_f(o["option_lcb"]), -1))[:3]:
                 lines.append(f"    + {static.item_name(o['option_item']):<26} {_pct(o['option_wr'])} "
                              f"lift {_pp(o['option_lift'])}  {o['option_games']} games")
     else:

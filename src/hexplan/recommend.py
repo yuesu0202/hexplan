@@ -57,7 +57,48 @@ def quest_items(static: StaticData, augment_id: str) -> list[str]:
     return [iid for _, iid in sorted(hits)]
 
 
-def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: Model) -> list[str]:
+def _next_options(rows: list[dict], owned: set[str], k: int = 2) -> list[dict]:
+    """The group's next-item options not yet owned, best lower confidence bound first (well-sampled ones only,
+    unless none are)."""
+    rows = [o for o in rows if o["option_item"] not in owned]
+    solid = [o for o in rows if float(o["option_games"] or 0) >= 1000]
+    lcb = lambda o: float(o["option_lcb"]) if o["option_lcb"] not in ("", None) else -1.0   # 0.0 is a value
+    return sorted(solid or rows, key=lambda o: -lcb(o))[:k]
+
+
+def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[str] | None = None) -> list[str]:
+    """Item advice from arammeta's item groups (a core pair and the best next items after it). With the items
+    owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it."""
+    name = static.item_name
+    pp = lambda o: f"{name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
+    ranked = sorted(groups.values(), key=lambda rs: -float(rs[0]["group_games"] or 0))
+    have = set(owned or [])
+    if have:
+        for rows in ranked:
+            core = [i for i in rows[0]["core"].split("+") if i]
+            if core and set(core) <= have:
+                nxt = _next_options(rows, have)
+                if nxt:
+                    return [f"Next item ({rows[0]['group_name']}, you have {' + '.join(name(i) for i in core)}): "
+                            + " or ".join(pp(o) for o in nxt)]
+        for rows in ranked:
+            core = [i for i in rows[0]["core"].split("+") if i]
+            missing = [i for i in core if i not in have]
+            if core and len(missing) < len(core):
+                nxt = _next_options(rows, have | set(core))
+                return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
+                        + (", then " + " or ".join(pp(o) for o in nxt) if nxt else "")]
+    lines = []
+    for rows in ranked[:2]:
+        g = rows[0]
+        core = " + ".join(name(i) for i in g["core"].split("+") if i)
+        lines.append(f"Items ({g['group_name']}): {core}, then "
+                     + " or ".join(pp(o) for o in _next_options(rows, set())))
+    return lines
+
+
+def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: Model,
+         owned: list[str] | None = None) -> list[str]:
     lines = []
     am = latest_dir(data_root / "processed" / "arammeta")
     items = [r for r in read_csv(am / "champion_items.csv") if r["champion_id"] == cid] if am else []
@@ -85,14 +126,7 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         for r in read_csv(am / "item_groups.csv"):
             if r["champion_id"] == cid:
                 groups.setdefault(r["group"], []).append(r)
-    for rows in sorted(groups.values(), key=lambda rs: -float(rs[0]["group_games"] or 0))[:2]:
-        g = rows[0]
-        core = " + ".join(static.item_name(i) for i in g["core"].split("+") if i)
-        nxt = [o for o in rows if float(o["option_games"] or 0) >= 1000]
-        nxt = sorted(nxt or rows, key=lambda o: -float(o["option_lcb"] or -1))[:2]
-        lines.append(f"- Items ({g['group_name']}): {core}, then "
-                     + " or ".join(f"{static.item_name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
-                                   for o in nxt))
+    lines += ["- " + ln for ln in item_lines(groups, static, owned)]
     tc = latest_dir(data_root / "processed" / "tencent")
     if tc:
         orders = [r for r in read_csv(tc / "skill_orders.csv") if r["champion_id"] == cid]
@@ -228,7 +262,7 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
                        f"items: {short(pick)}")
         out.append("")
         out.append("Plan with " + short(res["best"]) + ":")
-        out += plan(cid, res["best"], static, data_root, model)
+        out += plan(cid, res["best"], static, data_root, model, owned=list(item_ids))
     sh = model.shrink
     k_round = "inf (rounds add nothing)" if sh.k_round == float("inf") else f"{sh.k_round:.0f}"
     shrink = (f"K = {model.k_prior:.0f} games toward the {model.prior_source}" if model.k_prior

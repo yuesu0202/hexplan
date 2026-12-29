@@ -204,3 +204,21 @@ def test_planned_build_fills_empty_slots():
     assert b[AD_ITEM] == 1.0 and b[AP_ITEM] == pytest.approx(4.0)     # 4 free slots, all from the other usual item
     assert F.planned_build({}, usual, slots=2) == {AP_ITEM: pytest.approx(1.5), AD_ITEM: pytest.approx(0.5)}
     assert F.planned_build({"1": 1, "2": 1, "3": 1, "4": 1, "5": 1}, usual) == {k: 1.0 for k in "12345"}
+
+
+def test_item_lines_follow_what_you_own():
+    from hexplan.recommend import item_lines
+    from hexplan.static import StaticData
+
+    st = StaticData(items={i: {"name": n} for i, n in
+                           {"1": "Luden", "2": "Shadowflame", "3": "Rite", "4": "Deathcap", "5": "Malignance",
+                            "6": "Stormsurge"}.items()})
+    row = lambda core, games, opt, og, lcb, lift: {"core": core, "group_name": "AP", "group_games": games,
+                                                    "option_item": opt, "option_games": og, "option_lcb": lcb,
+                                                    "option_lift": lift}
+    groups = {"a": [row("1+2", 9000, "3", 5000, 0.03, 0.034), row("1+2", 9000, "4", 4000, 0.01, 0.006)],
+              "b": [row("5+2", 5000, "4", 3000, 0.0, -0.001), row("5+2", 5000, "6", 2000, -0.01, -0.004)]}
+    assert item_lines(groups, st)[0] == "Items (AP): Luden + Shadowflame, then Rite (+3.4) or Deathcap (+0.6)"
+    assert item_lines(groups, st, ["1", "2", "3"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap (+0.6)"]
+    assert item_lines(groups, st, ["5"]) == ["Finish the core (AP): Shadowflame, then Deathcap (-0.1) or Stormsurge (-0.4)"]
+    assert len(item_lines(groups, st, ["99"])) == 2                       # nothing relevant owned: the usual groups
