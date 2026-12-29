@@ -1,0 +1,335 @@
+"""The live loop, and `--image` to run the same recognition on saved screenshots.
+
+Each tick (about 3 per second):
+1. every second, read Riot's local feed: champion, items, level, game time, result;
+2. grab only the three title boxes from the game window and read them (recognition only, ~30 ms);
+   skip the read when the pixels haven't changed;
+3. two or more titles matched to Mayhem augments = an offer: score it, show the overlay, log it;
+4. while the layout hasn't been confirmed on this computer, run full text detection on the card area every few
+   seconds to find the titles and save the measured layout.
+
+Everything stays on this computer. The log (data/live/log.jsonl) and one raw feed sample per game
+(data/live/feed-*.json, contains the other players' names) are in data/, which is gitignored.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import replace
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+from . import layout as L
+from .match import AugmentMatcher, is_stat_shard, normalize
+
+TICK_S = 0.35
+FEED_S = 1.0
+DETECT_S = 4.0          # full detection at most this often, only while the layout is unconfirmed
+SAME_ROW_H = 0.03       # title texts within this share of the window height are one row
+MAX_FRAMES = 40         # --save-frames keeps at most this many images per run
+MIN_KNOWN = 2           # titles that must match an augment to count as an offer
+
+
+def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatcher) -> list[dict]:
+    """boxes are in img's coordinates."""
+    reads = []
+    for (x0, y0, x1, y1) in boxes:
+        text, conf = reader.read_line(img[y0:y1, x0:x1])
+        aid, sim = matcher.match(text) if text else (None, 0.0)
+        reads.append({"text": text, "conf": round(conf, 3), "augment_id": aid, "similarity": round(sim, 1),
+                      "shard": is_stat_shard(text)})
+    return reads
+
+
+def offer_ids(reads: list[dict]) -> tuple[str | None, ...] | None:
+    if any(r["shard"] for r in reads):
+        return None
+    known = [r["augment_id"] for r in reads if r["augment_id"]]
+    if len(set(known)) < MIN_KNOWN or len(set(known)) < len(known):
+        return None
+    return tuple(r["augment_id"] for r in reads)
+
+
+def find_titles(img: np.ndarray, origin: tuple[int, int], width: int, height: int, reader,
+                matcher: AugmentMatcher) -> L.Layout | None:
+    """Full detection on img (whose top-left is `origin` in the window): a row of 3 or 4 matched titles -> the
+    measured layout."""
+    hits = []
+    for tb in reader.detect(img):
+        aid, _ = matcher.match(tb.text)
+        if aid:
+            x0, y0, x1, y1 = tb.box
+            hits.append((x0 + origin[0], y0 + origin[1], x1 + origin[0], y1 + origin[1]))
+    hits.sort(key=lambda b: (b[1] + b[3]) / 2)
+    rows: list[list] = []
+    for b in hits:
+        yc = (b[1] + b[3]) / 2
+        if rows and abs(yc - (rows[-1][0][1] + rows[-1][0][3]) / 2) < SAME_ROW_H * height:
+            rows[-1].append(b)
+        else:
+            rows.append([b])
+    for row in sorted(rows, key=len, reverse=True):
+        if len(row) >= 3:
+            found = L.from_text_boxes(sorted(row, key=lambda b: b[0]), width, height)
+            if found:
+                return found
+    return None
+
+
+def _union(boxes: list[L.Box]) -> L.Box:
+    return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+
+
+def _relative(boxes: list[L.Box], origin: L.Box) -> list[L.Box]:
+    return [(b[0] - origin[0], b[1] - origin[1], b[2] - origin[0], b[3] - origin[1]) for b in boxes]
+
+
+def read_frame(frame: np.ndarray, layout: L.Layout, reader, matcher) -> tuple[tuple | None, list[dict], int]:
+    """A full window image -> (offer ids or None, reads, card count), trying 3 then 4 cards."""
+    h, w = frame.shape[:2]
+    reads: list[dict] = []
+    for count in (3, 4):
+        reads = read_cards(frame, layout.boxes(w, h, count), reader, matcher)
+        ids = offer_ids(reads)
+        if ids:
+            return ids, reads, count
+    return None, reads, 3
+
+
+class GameLog:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def event(self, kind: str, **fields) -> None:
+        row = {"time": datetime.now().isoformat(timespec="seconds"), "event": kind, **fields}
+        with (self.folder / "log.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def sample(self, raw: dict) -> Path:
+        path = self.folder / f"feed-{datetime.now():%Y%m%d-%H%M%S}.json"
+        path.write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
+        return path
+
+    def frame(self, img: np.ndarray, tag: str) -> Path:
+        import cv2
+
+        folder = self.folder / "frames"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}.png"
+        ok, buf = cv2.imencode(".png", img)
+        if ok:
+            buf.tofile(str(path))
+        return path
+
+
+def _thumb(img: np.ndarray) -> np.ndarray:
+    import cv2
+
+    small = cv2.resize(img, (96, 12), interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.int16)
+
+
+def _echo(text: str) -> None:
+    print(text, flush=True)
+
+
+def run(data_root: Path, overlay: bool = True, champion: str | None = None, save_frames: bool = False,
+        echo=_echo) -> int:
+    from .capture import Grabber, dpi_aware, game_window, is_foreground
+    from .engine import Recommender, format_text
+    from .feed import Feed, parse
+    from .ocr import Reader
+    from .session import Session
+
+    dpi_aware()
+    rec = Recommender(data_root)
+    matcher = AugmentMatcher(rec.mayhem_names())
+    reader = Reader()
+    live_dir = data_root / "live"
+    layout_path = live_dir / "layout.json"
+    layout = L.load(layout_path)
+    log = GameLog(live_dir)
+    stop = threading.Event()
+    ui = None
+    if overlay:
+        from .overlay import Overlay
+
+        ui = Overlay()
+    post = (lambda *m: ui.post(*m)) if ui else (lambda *m: None)
+    echo(f"hexplan live: {len(matcher)} Mayhem augment names, patch {rec.patch}, layout: {layout.source}. "
+         "Waiting for a game (borderless or windowed). Ctrl+C to stop.")
+
+    def worker():
+        nonlocal layout
+        grab = Grabber()
+        feed = Feed()
+        session = Session()
+        state, last_feed, last_detect, sampled, ended = None, 0.0, 0.0, False, False
+        last_thumb, last_reads, shown = None, None, None
+        last_saved, saved = 0.0, 0
+        while not stop.is_set():
+            now = time.monotonic()
+            if now - last_feed >= FEED_S:
+                last_feed = now
+                raw = feed.fetch()
+                st = parse(raw, rec.static) if raw else None
+                if st:
+                    if session.on_feed(st.game_time):
+                        sampled, ended, shown = False, False, None
+                    if not sampled:
+                        path = log.sample(raw)
+                        sampled = True
+                        log.event("game_start", champion_id=st.champion_id, champion=st.champion_name,
+                                  game_mode=st.game_mode, game_time=round(st.game_time), feed_augments=st.augments,
+                                  sample=path.name)
+                        echo(f"Game found: {st.champion_name} ({st.game_mode}); feed sample saved to {path}")
+                    if st.champion_id:
+                        rec.prepare(st.champion_id)
+                    if st.result and not ended:
+                        ended = True
+                        log.event("game_end", champion_id=st.champion_id, result=st.result,
+                                  game_time=round(st.game_time), items=st.items, level=st.level,
+                                  feed_augments=st.augments)
+                        echo(f"Game over: {st.result}")
+                    state = st
+            win = game_window()
+            if not win or not is_foreground(win):
+                post("hide")
+                stop.wait(1.0 if not win else TICK_S)
+                continue
+            boxes3 = layout.boxes(win.width, win.height, 3)
+            boxes4 = layout.boxes(win.width, win.height, 4)
+            region = _union(boxes3 + boxes4)
+            img = grab.grab(win, region)
+            thumb = _thumb(img)
+            if last_thumb is not None and last_reads is not None and np.abs(thumb - last_thumb).mean() < 1.5:
+                ids, reads = last_reads
+            else:
+                ids, reads = None, []
+                for boxes in (boxes3, boxes4):
+                    reads = read_cards(img, _relative(boxes, region), reader, matcher)
+                    ids = offer_ids(reads)
+                    if ids:
+                        break
+                last_thumb, last_reads = thumb, (ids, reads)
+            if ids:
+                if not layout.confirmed:
+                    layout = replace(layout, confirmed=True)
+                    L.save(layout, layout_path)
+                offer, changed = session.on_offer(ids, now)
+                if changed or shown != ids:
+                    shown = ids
+                    cid = champion or (state.champion_id if state else None)
+                    items = state.items if state else []
+                    rec.detect_locale(reads)
+                    card = rec.recommend(cid, list(ids), offer.round, items)
+                    post("show", card, win)
+                    echo(format_text(card))
+                    log.event("offer", champion_id=cid, round=offer.round, rerolls=offer.rerolls,
+                              offered=list(ids), reads=[r["text"] for r in reads], best=card["best"],
+                              tie_break=card["tie_break"], scores={c["augment_id"]: c["score"] for c in card["cards"]
+                                                                   if c["augment_id"]},
+                              items=items, level=state.level if state else None,
+                              game_time=round(state.game_time) if state else None)
+                    if save_frames:
+                        log.frame(img, "offer")
+            else:
+                if session.on_nothing(now):
+                    post("hide")
+                    shown = None
+                if not layout.confirmed and now - last_detect >= DETECT_S:
+                    last_detect = now
+                    band = layout.band(win.width, win.height)
+                    found = find_titles(grab.grab(win, band), band[:2], win.width, win.height, reader, matcher)
+                    if found:
+                        layout = found
+                        L.save(layout, layout_path)
+                        last_thumb = None
+                        echo(f"Card titles found and layout saved ({layout.source}).")
+                if (save_frames and saved < MAX_FRAMES and now - last_saved >= 5.0
+                        and sum(len(normalize(r["text"])) >= 2 and r["conf"] >= 0.7 for r in reads) >= 2):
+                    last_saved, saved = now, saved + 1
+                    band = layout.band(win.width, win.height)
+                    log.frame(grab.grab(win, band), "unmatched")
+                    log.event("unmatched", reads=[(r["text"], r["conf"]) for r in reads],
+                              window=[win.width, win.height])
+            stop.wait(TICK_S)
+
+    t = threading.Thread(target=worker, name="hexplan-live", daemon=True)
+    t.start()
+    try:
+        if ui:
+            ui.run(should_stop=stop.is_set)
+        else:
+            while t.is_alive():
+                t.join(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+    return 0
+
+
+def _imread(path: Path) -> np.ndarray | None:
+    import cv2
+
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+
+
+def read_images(paths: list[Path], data_root: Path, champion: str | None = None, rnd: int | None = None,
+                items: list[str] | None = None, save_layout: bool = True, echo=print) -> int:
+    """Run recognition on screenshots of the game window (or the whole screen with the game borderless)."""
+    from .engine import Recommender, format_text
+    from .ocr import Reader
+    from ..recommend import resolve_item
+    from ..show import find_champion
+
+    rec = Recommender(data_root)
+    matcher = AugmentMatcher(rec.mayhem_names())
+    reader = Reader()
+    layout_path = data_root / "live" / "layout.json"
+    layout = L.load(layout_path)
+    cid = find_champion(rec.static, champion) if champion else None
+    if champion and not cid:
+        echo(f"Unknown champion {champion!r}")
+        return 2
+    item_ids = [i for i in (resolve_item(rec.static, q) for q in items or []) if i]
+    failed = 0
+    for path in paths:
+        frame = _imread(path)
+        if frame is None:
+            echo(f"{path}: can't read this image")
+            failed += 1
+            continue
+        h, w = frame.shape[:2]
+        ids, reads, count = read_frame(frame, layout, reader, matcher)
+        how = f"known boxes ({layout.source})"
+        if not ids:
+            band = layout.band(w, h)
+            found = find_titles(frame[band[1]:band[3], band[0]:band[2]], band[:2], w, h, reader, matcher)
+            if found:
+                layout, how = found, f"full detection, {found.source}"
+                ids, reads, count = read_frame(frame, layout, reader, matcher)
+                if ids and save_layout:
+                    L.save(layout, layout_path)
+                    how += f"; saved to {layout_path}"
+        echo(f"== {path.name} ({w}x{h}): read with {how}")
+        for pos, r in zip(("left", "middle", "right", "4th"), reads):
+            name = rec.static.augments.get(r["augment_id"] or "", {}).get("name", "-")
+            echo(f"  {pos:<6} read {r['text']!r} (ocr {r['conf']:.2f}) -> {name} (similarity {r['similarity']:.0f})")
+        if not ids:
+            echo("  No augment offer recognised in this image.")
+            failed += 1
+            continue
+        rec.detect_locale(reads)
+        echo(format_text(rec.recommend(cid, list(ids), rnd, item_ids)))
+    return 1 if failed and failed == len(paths) else 0

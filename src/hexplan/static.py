@@ -18,6 +18,14 @@ DDRAGON = "https://ddragon.leagueoflegends.com"
 # Mayhem augments share this file with Arena; ids match the Tencent ids aramhex uses.
 AUGMENTS_URL = ("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/"
                 "global/default/v1/cherry-augments.json")
+# Augment names as the game client shows them in other languages, for reading the cards off the screen.
+NAME_LOCALES = ("zh_cn", "zh_tw")
+
+
+def augment_names_url(locale: str) -> str:
+    return AUGMENTS_URL.replace("/global/default/", f"/global/{locale}/")
+
+
 # cherry-augments.json has no descriptions; the game's English string table (~33 MB) does.
 STRINGTABLE_URL = "https://raw.communitydragon.org/latest/game/en_us/data/menu/en_us/lol.stringtable.json"
 
@@ -128,6 +136,7 @@ class StaticData:
     items: dict[str, dict] = field(default_factory=dict)
     champions: dict[str, str] = field(default_factory=dict)
     champion_info: dict[str, dict] = field(default_factory=dict)
+    augment_names: dict[str, dict[str, str]] = field(default_factory=dict)    # locale -> id -> name
 
     def augment_name(self, aid: Any) -> str:
         a = self.augments.get(str(aid))
@@ -162,9 +171,29 @@ def download_static(out_dir: Path, session=None, version: str | None = None) -> 
         items=parse_items(_get_json(session, f"{DDRAGON}/cdn/{version}/data/en_US/item.json")),
         champions=parse_champions(full),
         champion_info=parse_champion_info(full),
+        augment_names=fetch_augment_names(session),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1), encoding="utf-8")
+    return data
+
+
+def fetch_augment_names(session, locales=NAME_LOCALES) -> dict[str, dict[str, str]]:
+    out = {}
+    for loc in locales:
+        raw = _get_json(session, augment_names_url(loc))
+        out[loc] = {str(a["id"]): a.get("nameTRA", "") for a in raw if a.get("nameTRA")}
+    return out
+
+
+def ensure_augment_names(out_dir: Path, data: StaticData, session=None) -> StaticData:
+    """Add other-language augment names to an existing static.json (two small requests) if it lacks them."""
+    missing = [loc for loc in NAME_LOCALES if loc not in (data.augment_names or {})]
+    if missing:
+        data.augment_names = {**(data.augment_names or {}),
+                              **fetch_augment_names(session or requests.Session(), missing)}
+        (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1),
+                                             encoding="utf-8")
     return data
 
 

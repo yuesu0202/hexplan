@@ -136,6 +136,21 @@ def _refresh(args) -> int:
     return 0
 
 
+def _live(args) -> int:
+    try:
+        from .live import runner
+    except ImportError as e:
+        print(f"hexplan live needs the live extra ({e.name} is missing): uv sync --extra live", file=sys.stderr)
+        return 2
+    try:
+        if args.image:
+            return runner.read_images(args.image, args.data, champion=args.champion, rnd=args.round, items=args.items)
+        return runner.run(args.data, overlay=not args.no_overlay, champion=args.champion, save_frames=args.save_frames)
+    except (ImportError, RuntimeError) as e:
+        print(f"hexplan live: {e}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hexplan")
     parser.add_argument("--data", type=config.Path, default=config.DATA_DIR, help="data directory (default: data)")
@@ -172,6 +187,14 @@ def main(argv: list[str] | None = None) -> int:
     an.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
     an.add_argument("--out", type=config.Path, help="also write the report here, e.g. docs/FINDINGS.md")
 
+    lv = sub.add_parser("live", help="during a game: read the augment cards off the screen and show the pick")
+    lv.add_argument("--image", nargs="+", type=config.Path, help="test on screenshots instead of the live game")
+    lv.add_argument("--champion", help="champion (for --image, or if the game's local data feed doesn't answer)")
+    lv.add_argument("--round", type=int, choices=[1, 2, 3, 4], help="pick round, for --image")
+    lv.add_argument("--items", nargs="+", default=[], help="items held, for --image")
+    lv.add_argument("--no-overlay", action="store_true", help="print to the console instead of the game window")
+    lv.add_argument("--save-frames", action="store_true", help="save card images to data/live/frames (debugging)")
+
     rf = sub.add_parser("refresh", help="per-patch routine: fetch everything, find the previous patch, analyze")
     rf.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
     rf.add_argument("--out", type=config.Path, default=config.Path("docs/FINDINGS.md"))
@@ -180,4 +203,4 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     return {"static": _static, "probe": _probe, "diagnose": _diagnose, "fetch": _fetch,
             "show": _show, "recommend": _recommend, "analyze": _analyze,
-            "refresh": _refresh}[args.command](args)
+            "refresh": _refresh, "live": _live}[args.command](args)

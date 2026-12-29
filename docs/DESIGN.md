@@ -1,7 +1,7 @@
 # hexplan design
 
-Status: phases 0-4 done on public aggregate data (section 5); results in section 6 and FINDINGS.md. Last updated
-2026-12-27.
+Status: phases 0-6 done on public aggregate data, live helper (phase 8) in a first version (section 5); results
+in section 6 and FINDINGS.md. Last updated 2026-12-28.
 
 ## 1. Problem
 
@@ -91,6 +91,7 @@ Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
 | 4. Interface | `hexplan recommend Ahri --round 2 --offered a b c [--items ...] [--held ...]` | Done (CLI) |
 | 5. Category fit | Augment mechanics (descriptions + Riot augment groups) x champion (class, kit text, Riot group weights, results with similar augments) x items; tested as a shrinkage prior (`category.py`, `features.py`) | Done |
 | 6. Refresh | `hexplan refresh`: fetch all sources, find the previous patch's snapshot, analyze, recalibrate, log (`pipeline.py`) | Done |
+| 8. Live | `hexplan live`: OCR of the three card titles (layout from window height, self-calibrating), Riot's local Live Client Data API for champion and items, round tracking, overlay window, game log (`src/hexplan/live/`) | First version; waiting on real offer screenshots |
 | 7. Combinations | Synergy = departure from additive lifts, within round, shrunk toward pool x pool. Needs pair counts: asked arammeta (draft issue); until then curated combos (arammayhem.com, editorial) and shared-mechanics hints | Waiting on data |
 
 ## 6. Results so far (2026-12-27; numbers regenerate with `hexplan analyze`, see FINDINGS.md)
@@ -132,6 +133,17 @@ named in the descriptions (Wooglet's Witchcap: Rabadon's Deathcap + Zhonya's Hou
 Steel Your Heart). With `--items`, held items fill the build and the empty slots use the champion's usual
 items. The resulting adjustment assumes the across-champion item link also holds within a game, and is labelled
 that way.
+
+Live helper (2026-12-28). Nothing is typed during a game:
+- Cards: screen pixels of the three title boxes, read with RapidOCR (recognition only, about 10 ms per card),
+  fuzzy-matched to Mayhem augment names only. Full text detection (about 1 s) runs only until the layout is
+  confirmed on this computer.
+- Riot's Live Client Data API, checked in a real Mayhem game: `gameMode` is `KIWI` on map 12. It gives champion,
+  items (Mayhem adds ids like 220013 that Data Dragon doesn't know), level, ability levels, gold and the end
+  result. It has **no augment fields**, so held augments must come from the screen too (not done yet). Champion
+  and item names follow the client language (Chinese here), so augment names are matched in English, Simplified
+  and Traditional Chinese (CommunityDragon `cherry-augments.json` per locale).
+- Data request for augment pairs and augment x item posted to arammeta: Lanternko/arammeta#116.
 
 Original plan, for the record:
 

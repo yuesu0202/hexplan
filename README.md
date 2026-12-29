@@ -15,7 +15,7 @@ statistics (Chinese server) for skill order. See DESIGN.md section 3.
 Python 3.11+ and [uv](https://docs.astral.sh/uv/):
 
 ```
-uv sync --extra dev
+uv sync --extra dev            # add --extra live for `hexplan live` (screen reading: RapidOCR, mss, OpenCV)
 uv run pytest
 ```
 
@@ -39,6 +39,13 @@ uv run python -m hexplan show Ahri
 # add how each augment fits your build and the augments you hold (hypotheses, labelled as such).
 uv run python -m hexplan recommend Ahri --round 2 --offered "Wooglet's Witchcap" "Infinite Recursion" Eureka
 uv run python -m hexplan recommend Ahri --round 3 --offered Eureka "Mystic Punch" --items "Rabadon's Deathcap" --held "Infinite Recursion"
+
+# During a game, no typing: reads the three augment cards off the screen (OCR), your champion and items from Riot's
+# local in-game feed, and shows the pick and its plan in a small window beside the cards. Needs the live extra
+# (uv sync --extra live) and the game in borderless or windowed mode. English and Chinese clients.
+uv run python -m hexplan live
+uv run python -m hexplan live --no-overlay             # print to the console instead
+uv run python -m hexplan live --image shot1.png shot2.png --champion Ahri --round 2   # test on screenshots
 
 # The analysis step of refresh on its own: replication across patches, round calibration, category fit, curated
 # combos, TW vs CN. 0a87e1e2b = last arammeta snapshot of patch 16.23 (refresh finds it by itself).
@@ -70,6 +77,21 @@ data is CC BY 4.0.
 3. `copy .env.example .env` and paste the key after `RIOT_API_KEY=`. `.env` is gitignored.
 4. For longer collection runs, register a **Personal API Key** for this research project from the same site.
 
+## How `hexplan live` works
+
+- **Cards:** it grabs only the three card-title boxes from the game window about three times a second and reads
+  them with RapidOCR. The game scales the cards with the window height, so the boxes are fixed in those units
+  (default positions from aramhex's calibration). If they read nothing, full text detection finds the titles and
+  the measured layout is saved to `data/live/layout.json`. Titles are matched only against Mayhem augment names,
+  in English, Simplified and Traditional Chinese.
+- **Champion and items:** Riot's Live Client Data API (`127.0.0.1:2999`), which Riot provides for tools like
+  this. It's local and read-only. It does not list augments, so the augments you hold aren't known yet.
+- **Pick round:** counted from the offers it sees (a card reroll stays in the same round). If hexplan starts
+  mid-game, the round is unknown and the score uses all rounds.
+- **The window:** pick, scores (win-rate points against the champion's average), the reason, the item and skill
+  plan, and a clickable "Data: AramMeta" link. Drag to move, right-click to hide.
+- It reads screen pixels only: no game memory, no injection, no simulated input. Logs stay in `data/live/`.
+
 ## Data and privacy
 
 Raw match data includes other players' Riot IDs. Keep it in `data/` and don't publish it. Extracted records keep only
@@ -84,7 +106,9 @@ the puuid.
 - Curated combos: **[Data: arammayhem.com](https://arammayhem.com/data/)** (CC BY 4.0).
 - Skill order and builds: Tencent's public League statistics (101.qq.com).
 - The idea builds on [aramhex](https://github.com/czgreat/aramhex) (MIT), which scores Mayhem augments by
-  per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`.
+  per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`, and the
+  default card-title positions for `hexplan live` come from its `lolhex/vision/detector.py`.
+- Screen reading: [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0) with PaddleOCR models.
 - Augment names and descriptions: [CommunityDragon](https://www.communitydragon.org/). Items and champions: Riot
   Data Dragon.
 

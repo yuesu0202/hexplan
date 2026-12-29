@@ -133,6 +133,16 @@ def _context(cid: str, model: Model, static: StaticData, am: Path):
     return feats, cfg
 
 
+def fit_score(feats, static: StaticData, cid: str, aid: str, planned: dict[str, float] | None) -> float:
+    """Mechanics fit of the augment with the champion's kit and the build (planned, else the usual items). Used only
+    to break near ties."""
+    from . import features as F
+
+    aug = feats.aug.get(aid) or {}
+    build = F.build_profile(static, planned) if planned else feats.build.get(cid, {})
+    return F.fit(aug, feats.kit.get(cid, {}), feats.kit_mean) + F.fit(aug, build, feats.build_mean)
+
+
 def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, data_root: Path,
            items: list[str] | None = None, held: list[str] | None = None) -> str:
     from . import features as F
@@ -174,7 +184,7 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
         out.append("Held augments: " + ", ".join(short(a) for a in held_ids))
     out.append("")
     order = sorted(res["results"], key=lambda r: -(r["score"] if r["score"] is not None else -1e9))
-    fit_score = {}
+    fits = {}
     for r in order:
         aid = r["augment_id"]
         score = f"{r['score']:+.1f} pp" if r["score"] is not None else "no data"
@@ -187,8 +197,7 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
             if note:
                 out.append(f"        fits {note}")
             aug = feats.aug.get(aid) or {}
-            build = F.build_profile(static, planned) if planned else feats.build.get(cid, {})
-            fit_score[aid] = F.fit(aug, feats.kit.get(cid, {}), feats.kit_mean) + F.fit(aug, build, feats.build_mean)
+            fits[aid] = fit_score(feats, static, cid, aid, planned)
             if planned and cfg and "items" in cfg["beta"] and aid in feats.aug:
                 dx = feats.x(cid, aid, planned)["items"] - feats.x(cid, aid)["items"]
                 adj = 100 * cfg["beta"]["items"] * dx
@@ -212,9 +221,9 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
         for aid in [res["best"], *res.get("ties", [])]:
             advice = advice.replace(aid, short(aid))
         out.append(advice[0].upper() + advice[1:])
-        if res.get("ties") and fit_score:
+        if res.get("ties") and fits:
             tied = [res["best"], *res["ties"]]
-            pick = max(tied, key=lambda a: fit_score.get(a, 0.0))
+            pick = max(tied, key=lambda a: fits.get(a, 0.0))
             out.append(f"Tie-break by mechanics fit with the champion and {'your' if item_ids else 'its usual'} "
                        f"items: {short(pick)}")
         out.append("")

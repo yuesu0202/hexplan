@@ -1,0 +1,238 @@
+"""hexplan live: layout, name matching, offers, rounds, the local feed, and recognition on a rendered image.
+Images here are synthetic (drawn text), not game screenshots."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("rapidfuzz")
+
+from hexplan.live import layout as L
+from hexplan.live.feed import parse
+from hexplan.live.match import AugmentMatcher, is_stat_shard
+from hexplan.live.overlay import short_plan
+from hexplan.live.runner import find_titles, offer_ids, read_frame
+from hexplan.live.session import Session
+from hexplan.static import StaticData
+
+NAMES = {"1": "Wooglet's Witchcap", "2": "Infinite Recursion", "3": "Eureka", "4": "Mystic Punch",
+         "5": "Upgrade Zhonya's", "6": "Stats!", "7": "Stats on Stats!"}
+
+
+def test_default_layout_matches_aramhex_calibration_at_16_9():
+    boxes = L.DEFAULT.boxes(3840, 2160)
+    ref = [(0.2309, 0.3869, 0.3923, 0.4335), (0.4231, 0.3869, 0.5845, 0.4335), (0.6152, 0.3869, 0.7767, 0.4335)]
+    for b, r in zip(boxes, ref):
+        # aramhex's calibrated boxes sit ~15 px right of centre at 4K; hexplan keeps the row centred (the game
+        # centres it), which is well inside a title box.
+        assert b == pytest.approx((r[0] * 3840, r[1] * 2160, r[2] * 3840, r[3] * 2160), abs=20)
+
+
+def test_layout_scales_with_height_and_stays_centred_on_ultrawide():
+    a = L.DEFAULT.boxes(1920, 1080)
+    b = L.DEFAULT.boxes(2520, 1080)          # 21:9, same height: same boxes shifted by the extra half width
+    assert [(x0 + 300, y0, x1 + 300, y1) for x0, y0, x1, y1 in a] == b
+    four = L.DEFAULT.boxes(1920, 1080, 4)
+    assert len(four) == 4 and (four[1][0] + four[2][2]) / 2 == pytest.approx(960, abs=1)
+
+
+def test_measured_layout_round_trip(tmp_path):
+    shifted = [(x0 + 40, y0 - 60, x1 + 40, y1 - 60) for x0, y0, x1, y1 in L.DEFAULT.boxes(2560, 1440)]
+    text = [(x0 + 80, y0 + 5, x1 - 80, y1 - 5) for x0, y0, x1, y1 in shifted]   # text narrower than the box
+    m = L.from_text_boxes(text, 2560, 1440)
+    assert m and m.confirmed
+    for got, want in zip(m.boxes(2560, 1440), shifted):
+        assert got == pytest.approx(want, abs=3)
+    L.save(m, tmp_path / "layout.json")
+    assert L.load(tmp_path / "layout.json") == m
+    assert L.load(tmp_path / "missing.json") == L.DEFAULT
+
+
+def test_measured_layout_rejects_uneven_rows():
+    assert L.from_text_boxes([(100, 400, 200, 440), (500, 400, 600, 440), (1400, 400, 1500, 440)], 1920, 1080) is None
+    assert L.from_text_boxes([(100, 400, 200, 440), (150, 400, 250, 440)], 1920, 1080) is None
+
+
+def test_matcher_exact_typos_truncation_and_short_names():
+    m = AugmentMatcher(NAMES)
+    assert m.match("Wooglet's Witchcap") == ("1", 100.0)
+    assert m.match("WOOGLETS WITCHCAP")[0] == "1"
+    assert m.match("Infinite Recurslon")[0] == "2"         # one misread letter
+    assert m.match("Infinite Recur")[0] == "2"             # cut off by the box edge
+    assert m.match("Eureka")[0] == "3"
+    assert m.match("Eurela")[0] is None                    # short names need a closer read
+    assert m.match("Stats!")[0] == "6" and m.match("Stats on Stats!")[0] == "7"
+    assert m.match("12 / 3 / 20")[0] is None
+    assert m.match("")[0] is None
+
+
+def test_stat_shards_are_not_offers():
+    assert is_stat_shard("Ability Haste Shard") and not is_stat_shard("Eureka")
+    reads = [{"augment_id": "1", "shard": False}, {"augment_id": "2", "shard": True}, {"augment_id": "3", "shard": False}]
+    assert offer_ids(reads) is None
+
+
+def test_offer_needs_two_distinct_augments():
+    r = lambda *ids: [{"augment_id": i, "shard": False} for i in ids]
+    assert offer_ids(r("1", "2", "3")) == ("1", "2", "3")
+    assert offer_ids(r("1", None, "3")) == ("1", None, "3")
+    assert offer_ids(r("1", None, None)) is None
+    assert offer_ids(r("1", "1", "3")) is None
+
+
+def test_session_rounds_rerolls_late_join_and_new_game():
+    s = Session()
+    s.on_feed(5.0)
+    o, changed = s.on_offer(("1", "2", "3"), 10.0)
+    assert o.round == 1 and changed
+    o, changed = s.on_offer(("1", "2", "3"), 10.3)
+    assert o.round == 1 and not changed
+    o, changed = s.on_offer(("1", "4", "3"), 11.0)           # reroll of one card
+    assert o.round == 1 and changed and o.rerolls == 1
+    assert not s.on_nothing(12.0) and s.on_nothing(13.5)
+    o, _ = s.on_offer(("5", "6", "7"), 200.0)
+    assert o.round == 2
+    assert not s.on_feed(600.0)
+    assert s.on_feed(3.0)                                    # game time went back: new game
+    o, _ = s.on_offer(("1", "2", "3"), 300.0)
+    assert o.round == 1
+
+    late = Session()
+    late.on_feed(400.0)
+    o, _ = late.on_offer(("1", "2", "3"), 1.0)
+    assert o.round is None
+
+
+STATIC = StaticData(
+    champions={"103": "Ahri", "62": "Wukong", "22": "Ashe"},
+    champion_info={"103": {"ddragon_id": "Ahri"}, "62": {"ddragon_id": "MonkeyKing"}, "22": {"ddragon_id": "Ashe"}},
+    items={"3089": {"name": "Rabadon's Deathcap", "purchasable": True, "total": 3600, "into": [], "tags": []},
+           "3157": {"name": "Zhonya's Hourglass", "purchasable": True, "total": 3250, "into": [], "tags": []}},
+)
+
+
+def _feed(**over):
+    d = {
+        "activePlayer": {"riotId": "Me#NA1", "level": 9, "currentGold": 1234.5,
+                         "abilities": {"Q": {"abilityLevel": 5}, "W": {"abilityLevel": 1}, "E": {"abilityLevel": 2},
+                                       "R": {"abilityLevel": 1}}},
+        "allPlayers": [
+            {"riotId": "Other#1", "championName": "Wukong", "rawChampionName": "game_character_displayname_MonkeyKing",
+             "team": "CHAOS", "items": []},
+            {"riotId": "Me#NA1", "championName": "Ahri", "rawChampionName": "game_character_displayname_Ahri",
+             "team": "ORDER", "level": 9,
+             "items": [{"itemID": 3089, "displayName": "Rabadon's Deathcap"},
+                       {"itemID": 773157, "displayName": "Zhonya's Hourglass"}]},   # a variant id: falls back to the name
+            {"riotId": "Ally#2", "championName": "Ashe", "rawChampionName": "game_character_displayname_Ashe",
+             "team": "ORDER", "items": []},
+        ],
+        "events": {"Events": [{"EventName": "GameStart"}]},
+        "gameData": {"gameMode": "KIWI", "gameTime": 321.4},
+    }
+    d.update(over)
+    return d
+
+
+def test_feed_parse_finds_me_champion_items_and_teams():
+    st = parse(_feed(), STATIC)
+    assert st.champion_id == "103" and st.level == 9 and st.gold == 1234.5
+    assert st.items == ["3089", "3157"]
+    assert st.abilities == {"Q": 5, "W": 1, "E": 2, "R": 1}
+    assert st.allies == ["103", "22"] and st.enemies == ["62"]
+    assert st.result is None and st.augments == [] and st.game_mode == "KIWI"
+
+
+def test_feed_parse_result_and_augment_fields():
+    d = _feed(events={"Events": [{"EventName": "GameEnd", "Result": "Win"}]})
+    d["activePlayer"]["augments"] = [{"displayName": "Eureka"}, {"id": 1234}]
+    st = parse(d, STATIC)
+    assert st.result == "Win" and st.augments == ["Eureka", "1234"]
+    assert parse(None, STATIC) is None and parse({"activePlayer": {"riotId": "x"}, "allPlayers": []}, STATIC) is None
+
+
+class GrayReader:
+    """Stands in for OCR: each title box is painted one gray level that encodes the text."""
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def read_line(self, img):
+        return self.texts.get(int(round(float(img.mean()))), ""), 1.0
+
+    def detect(self, img):
+        return []
+
+
+def _painted(width, height, layout, levels, count=3):
+    frame = np.zeros((height, width, 3), np.uint8)
+    for (x0, y0, x1, y1), level in zip(layout.boxes(width, height, count), levels):
+        frame[y0:y1, x0:x1] = level
+    return frame
+
+
+def test_read_frame_reads_three_boxes_left_to_right():
+    m = AugmentMatcher(NAMES)
+    frame = _painted(2560, 1440, L.DEFAULT, [10, 20, 30])
+    reader = GrayReader({10: "Mystic Punch", 20: "Eureka", 30: "Infinite Recursion"})
+    ids, reads, count = read_frame(frame, L.DEFAULT, reader, m)
+    assert ids == ("4", "3", "2") and count == 3
+    assert read_frame(np.zeros((1440, 2560, 3), np.uint8), L.DEFAULT, reader, m)[0] is None
+
+
+def test_find_titles_measures_layout_from_detected_row():
+    from hexplan.live.ocr import TextBox
+
+    class Det:
+        def detect(self, img):
+            return [TextBox((300, 380, 520, 410), "Mystic Punch", 1.0), TextBox((700, 382, 860, 408), "Eureka", 1.0),
+                    TextBox((1030, 381, 1310, 409), "Infinite Recursion", 1.0),
+                    TextBox((50, 20, 200, 40), "12 / 3 / 20", 1.0)]
+
+    found = find_titles(np.zeros((10, 10, 3), np.uint8), (100, 0), 1920, 1080, Det(), AugmentMatcher(NAMES))
+    assert found and found.confirmed
+    centres = [(b[0] + b[2]) / 2 for b in found.boxes(1920, 1080)]
+    assert centres == pytest.approx([506.7, 886.7, 1266.7], abs=2)     # evenly spaced around the measured row
+
+
+def test_short_plan_keeps_item_links_first_and_shortens():
+    plan = ["Quest requirement: build Rabadon's Deathcap (in 65% of this champion's games).",
+            "Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin (+3.4) or Rabadon's Deathcap (+0.6)",
+            "Items (AP burn): Malignance + Shadowflame, then Stormsurge (-0.4)",
+            "Skills: max Q>E>W (most played, 52.1% over 3720 games, CN server); usual order QWEQQRQEQEREEWW"]
+    out = short_plan(plan)
+    assert out[0].startswith("Quest requirement")
+    assert out[1] == "Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap"
+    assert out[2] == "Skills: max Q>E>W, order QWEQQRQEQEREEWW"
+
+
+def test_real_ocr_on_rendered_titles():
+    pytest.importorskip("rapidocr")
+    from PIL import Image, ImageDraw, ImageFont
+
+    try:
+        font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 30)
+    except OSError:
+        pytest.skip("font not available")
+    from hexplan.live.ocr import Reader
+
+    w, h = 1920, 1080
+    img = Image.new("RGB", (w, h), (24, 26, 34))
+    d = ImageDraw.Draw(img)
+    titles = ["Wooglet's Witchcap", "Infinite Recursion", "Eureka"]
+    for (x0, y0, x1, y1), t in zip(L.DEFAULT.boxes(w, h), titles):
+        tw = d.textlength(t, font=font)
+        d.text(((x0 + x1) / 2 - tw / 2, (y0 + y1) / 2 - 20), t, font=font, fill=(240, 228, 196))
+    frame = np.array(img)[:, :, ::-1].copy()
+    ids, reads, _ = read_frame(frame, L.DEFAULT, Reader(), AugmentMatcher(NAMES))
+    assert ids == ("1", "2", "3"), reads
+
+
+def test_matcher_chinese_names_and_shards():
+    m = AugmentMatcher({"1": ["Titan's Resolve", "泰坦的坚决", "泰坦的堅決"], "2": ["Apex Inventor", "尖端发明家"],
+                        "3": ["Eureka", "灵光乍现"], "4": ["Stats!", "属性!"]})
+    assert m.match("泰坦的坚决")[0] == "1"
+    assert m.match("泰坦的堅決")[0] == "1"                 # traditional
+    assert m.match("尖端发明x")[0] == "2"                  # one misread character in five
+    assert m.match("灵光乍")[0] == "3"                     # cut off: three of four characters
+    assert m.match("属性")[0] == "4"                       # punctuation dropped, still exact
+    assert m.match("属牲")[0] is None                      # short names need an exact read
+    assert is_stat_shard("韧性碎片") and not is_stat_shard("泰坦的坚决")
