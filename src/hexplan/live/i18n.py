@@ -1,0 +1,179 @@
+"""The panel's own words in the client's language: English, Simplified Chinese (zh_MY on NA, zh_CN) and Traditional
+Chinese (zh_TW). Augment, champion and item names come from Riot's data (engine.Recommender); this module has the
+labels, tier words, reasons and the plan sentences around those names.
+
+Plan lines are built in English by recommend.plan (shared with the command line), so here they are shortened
+(short_plan) and then rewritten by pattern; a line no pattern knows stays in English."""
+
+from __future__ import annotations
+
+import re
+
+EN, HANS, HANT = "en", "zh_hans", "zh_hant"
+
+
+def lang(locale: str | None) -> str:
+    loc = (locale or "").lower()
+    if loc in ("zh_tw", "zh_hk"):
+        return HANT
+    if loc.startswith("zh"):
+        return HANS
+    return EN
+
+
+S = {
+    "round": {EN: "round {n}", HANS: "第{n}轮", HANT: "第{n}輪"},
+    "round_est": {EN: " (est.)", HANS: "（按等级估算）", HANT: "（依等級估算）"},
+    "round_unknown": {EN: "round unknown", HANS: "轮次未知", HANT: "輪次未知"},
+    "held": {EN: "Held: ", HANS: "已有：", HANT: "已有："},
+    "pick": {EN: "Pick card {n}: {name}", HANS: "选第{n}张：{name}", HANT: "選第{n}張：{name}"},
+    "sep": {EN: ", ", HANS: "、", HANT: "、"},
+    "foot": {EN: "right-click to hide", HANS: "右键隐藏", HANT: "右鍵隱藏"},
+    "foot_numbers": {EN: "numbers = win-rate points vs this champion's average · ",
+                     HANS: "数字 = 比这名英雄平均胜率高低的百分点 · ",
+                     HANT: "數字 = 比這名英雄平均勝率高低的百分點 · "},
+    # reasons
+    "no_champion": {EN: "Champion unknown: the game's local data feed isn't answering.",
+                    HANS: "无法识别英雄：游戏的本地数据接口没有响应。",
+                    HANT: "無法辨識英雄：遊戲的本地資料介面沒有回應。"},
+    "no_data": {EN: "No data for these augments on this champion.",
+                HANS: "这名英雄没有这些海克斯的数据。", HANT: "這名英雄沒有這些海克斯的資料。"},
+    "reroll": {EN: "All of them are below this champion's average: consider a reroll.",
+               HANS: "都低于这名英雄的平均水平，可以考虑重随。", HANT: "都低於這名英雄的平均水準，可以考慮重骰。"},
+    "tie_fit": {EN: "Near tie with {best}; {pick} fits this champion and its items better.",
+                HANS: "与{best}很接近；{pick}更适合这名英雄和当前出装。",
+                HANT: "與{best}很接近；{pick}更適合這名英雄和目前出裝。"},
+    "tie": {EN: "Near tie with {others}; this one fits better.",
+            HANS: "与{others}很接近；这个更合适。", HANT: "與{others}很接近；這個更合適。"},
+    "best_combo": {EN: "Best for this champion, and a {combo}.", HANS: "这名英雄的最佳选择，{combo}。",
+                   HANT: "這名英雄的最佳選擇，{combo}。"},
+    "best_round": {EN: "Best for this champion in this round.", HANS: "本轮这名英雄的最佳选择。",
+                   HANT: "本輪這名英雄的最佳選擇。"},
+    "best": {EN: "Best for this champion.", HANS: "这名英雄的最佳选择。", HANT: "這名英雄的最佳選擇。"},
+    "no_score": {EN: "Couldn't score this offer (see data/live/errors.log).",
+                 HANS: "无法评分（见 data/live/errors.log）。", HANT: "無法評分（見 data/live/errors.log）。"},
+    "combo": {EN: "combo with {others} ({tag}, curated)", HANS: "与 {others} 组合（{tag}，精选）",
+              HANT: "與 {others} 組合（{tag}，精選）"},
+}
+
+TIER = {
+    "strong": {EN: "strong", HANS: "强", HANT: "強"},
+    "good": {EN: "good", HANS: "好", HANT: "好"},
+    "average": {EN: "average", HANS: "一般", HANT: "普通"},
+    "weak": {EN: "weak", HANS: "弱", HANT: "弱"},
+    "no data": {EN: "no data", HANS: "无数据", HANT: "無資料"},
+    "not read": {EN: "not read", HANS: "未识别", HANT: "未辨識"},
+}
+
+# arammayhem.com combo types
+COMBO_TAG = {
+    "strong": {EN: "strong", HANS: "强势", HANT: "強勢"},
+    "god": {EN: "god-tier", HANS: "神级", HANT: "神級"},
+    "trap": {EN: "trap", HANS: "陷阱", HANT: "陷阱"},
+    "blackTech": {EN: "hidden tech", HANS: "黑科技", HANT: "黑科技"},
+    "entertainment": {EN: "fun", HANS: "娱乐", HANT: "娛樂"},
+    "bug": {EN: "bug", HANS: "漏洞", HANT: "漏洞"},
+}
+
+# arammeta item-group archetypes ("Heartsteel" is an item name and is localized with the items)
+ARCHETYPE = {
+    "Lethality assassin": {HANS: "穿甲刺客", HANT: "穿甲刺客"},
+    "Hybrid on-hit": {HANS: "混合命中", HANT: "混合命中"},
+    "AS / on-hit": {HANS: "攻速命中", HANT: "攻速命中"},
+    "AP bruiser": {HANS: "法术战士", HANT: "法術戰士"},
+    "AD bruiser": {HANS: "物理战士", HANT: "物理戰士"},
+    "AP burst": {HANS: "法术爆发", HANT: "法術爆發"},
+    "AP burn": {HANS: "持续法伤", HANT: "持續法傷"},
+    "AD poke": {HANS: "物理消耗", HANT: "物理消耗"},
+    "Support": {HANS: "辅助", HANT: "輔助"},
+    "Tank": {HANS: "坦克", HANT: "坦克"},
+    "Crit": {HANS: "暴击", HANT: "暴擊"},
+}
+
+PLAN = {
+    "items": {HANS: "出装（{g}）：{core}，然后 {opts}", HANT: "出裝（{g}）：{core}，然後 {opts}"},
+    "next": {HANS: "下一件（{g}，已有 {core}）：{opts}", HANT: "下一件（{g}，已有 {core}）：{opts}"},
+    "finish": {HANS: "补完核心（{g}）：{core}", HANT: "補完核心（{g}）：{core}"},
+    "finish_then": {HANS: "补完核心（{g}）：{core}，然后 {opts}", HANT: "補完核心（{g}）：{core}，然後 {opts}"},
+    "skills": {HANS: "加点：主{max}，顺序 {seq}", HANT: "加點：主{max}，順序 {seq}"},
+    "upgrade": {HANS: "这个海克斯会强化{item}：出这件。", HANT: "這個海克斯會強化{item}：出這件。"},
+    "upgrade_rare": {HANS: "这个海克斯会强化{item}，但它不是这名英雄的常用装备：打算出它才选。",
+                     HANT: "這個海克斯會強化{item}，但它不是這名英雄的常用裝備：打算出它才選。"},
+    "quest": {HANS: "任务要求：出{item}。", HANT: "任務要求：出{item}。"},
+    "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
+    "or": {HANS: " 或 ", HANT: " 或 "},
+}
+
+
+def t(key: str, lg: str, **kw) -> str:
+    entry = S[key]
+    return entry.get(lg, entry[EN]).format(**kw)
+
+
+def tier_word(tier: str, lg: str) -> str:
+    entry = TIER.get(tier)
+    return entry.get(lg, entry[EN]) if entry else tier
+
+
+def combo_tag(tags: list[str], lg: str) -> str:
+    words = [COMBO_TAG[x].get(lg, COMBO_TAG[x][EN]) if x in COMBO_TAG else x for x in tags]
+    return "/".join(words) or {EN: "listed", HANS: "收录", HANT: "收錄"}[lg]
+
+
+def archetype(group: str, lg: str) -> str:
+    if lg == EN:
+        return group
+    for en in sorted(ARCHETYPE, key=len, reverse=True):
+        group = group.replace(en, ARCHETYPE[en][lg])
+    return group.replace(" / ", "/")
+
+
+def short_plan(plan: list[str], limit: int = 4) -> list[str]:
+    """Item links first (quest, upgrade, Weapon of Destiny), then the first item group and the skill order, each
+    shortened to fit the small window."""
+    item_heads = ("Items (", "Next item (", "Finish the core (")
+    links = [p for p in plan if not p.startswith(item_heads + ("Skills:",))]
+    items = [p for p in plan if p.startswith(item_heads)][:1]
+    skills = [p for p in plan if p.startswith("Skills:")]
+    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items]
+    for p in skills:
+        m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
+        out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
+    return out[:limit]
+
+
+def plan_line(line: str, lg: str, aug_name=lambda en: en) -> str:
+    """One short_plan() line in the panel's language (item names are still English here; the caller localizes
+    them afterwards). `aug_name` maps an English augment name to the client's."""
+    if lg == EN:
+        return line
+    P = lambda key, **kw: PLAN[key][lg].format(**kw)
+    ors = lambda s: s.replace(" or ", PLAN["or"][lg])
+    m = re.fullmatch(r"Items \((.+?)\): (.+?), then (.+)", line)
+    if m:
+        return P("items", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Next item \((.+?), you have (.+?)\): (.+)", line)
+    if m:
+        return P("next", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Finish the core \((.+?)\): (.+?), then (.+)", line)
+    if m:
+        return P("finish_then", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Finish the core \((.+?)\): (.+)", line)
+    if m:
+        return P("finish", g=archetype(m[1], lg), core=m[2])
+    m = re.fullmatch(r"Skills: max (\S+), order (\S+)", line)
+    if m:
+        return P("skills", max=m[1], seq=m[2])
+    m = re.match(r"This augment upgrades (.+?): in ", line)
+    if m:
+        return P("upgrade", item=m[1])
+    m = re.match(r"This augment upgrades (.+?), which is not among", line)
+    if m:
+        return P("upgrade_rare", item=m[1])
+    m = re.match(r"Quest requirement: build (.+?)(?: \((?:in |not among).*)?\.$", line)
+    if m:
+        return P("quest", item=m[1])
+    m = re.match(r"Weapon of Destiny: best first pick (.+?) \(lift", line)
+    if m:
+        return P("destiny", aug=aug_name("Weapon of Destiny"), item=m[1])
+    return line

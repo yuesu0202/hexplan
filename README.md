@@ -31,7 +31,8 @@ statistics (Chinese server) for skill order. See DESIGN.md section 3.
    ```
 
    It never takes focus from the game. Drag it to move it; right-click to hide it. Clicking a card hides it.
-   Names follow your client's language (English or Chinese).
+   The panel follows your client's language: English, Simplified Chinese (NA's 简体中文 = zh_MY, or zh_CN) or
+   Traditional Chinese (zh_TW), for its labels, tiers, reasons, augment, champion and item names.
 5. Close the console window to stop. `uv run python -m hexplan live --report` lists the games it logged, your
    picks and how often you followed the recommendation.
 

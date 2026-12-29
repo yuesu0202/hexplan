@@ -13,6 +13,9 @@ import re
 import sys
 import webbrowser
 
+from . import i18n
+from .i18n import short_plan  # noqa: F401  (also used by tests)
+
 BG = "#15171c"
 FG = "#e5e7eb"
 DIM = "#9ca3af"
@@ -58,20 +61,6 @@ def placement(cards_right: int | None, left: int, width: int, height: int) -> tu
     if w < MIN_WIDTH:
         return left + width - MIN_WIDTH - 4, MIN_WIDTH
     return left + cards_right + margin, w
-
-
-def short_plan(plan: list[str], limit: int = 4) -> list[str]:
-    """Item links first (quest, upgrade, Weapon of Destiny), then the first item group and the skill order, each
-    shortened to fit the small window."""
-    item_heads = ("Items (", "Next item (", "Finish the core (")
-    links = [p for p in plan if not p.startswith(item_heads + ("Skills:",))]
-    items = [p for p in plan if p.startswith(item_heads)][:1]
-    skills = [p for p in plan if p.startswith("Skills:")]
-    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items]
-    for p in skills:
-        m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
-        out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
-    return out[:limit]
 
 
 class Overlay:
@@ -187,37 +176,40 @@ class Overlay:
             child.destroy()
         x, width = self._placement(card, win)
         wrap = width - 24
+        lg = card.get("lang", i18n.EN)
         if card.get("round"):
-            rnd = f"round {card['round']}" + (" (est.)" if card.get("round_estimated") else "")
+            rnd = i18n.t("round", lg, n=card["round"]) + (i18n.t("round_est", lg) if card.get("round_estimated") else "")
         else:
-            rnd = "round unknown"
+            rnd = i18n.t("round_unknown", lg)
         self._label(f"{card['champion']} · {rnd}", fg=DIM, size=9)
         if card.get("held"):
-            self._label("Held: " + ", ".join(card["held"]), fg=DIM, size=9, wrap=wrap)
+            self._label(i18n.t("held", lg) + i18n.t("sep", lg).join(card["held"]), fg=DIM, size=9, wrap=wrap)
         pick = card.get("pick")
         numbers = card.get("show_numbers")
         positions = ("1", "2", "3", "4")     # cards left to right
         if pick:
             pos = next(p for p, c in zip(positions, card["cards"]) if c.get("augment_id") == pick)
             name = next(c["name"] for c in card["cards"] if c.get("augment_id") == pick)
-            self._label(f"Pick card {pos}: {name}", fg=VERDICT_COLOR["best"], bold=True, size=12, wrap=wrap)
+            self._label(i18n.t("pick", lg, n=pos, name=name), fg=VERDICT_COLOR["best"], bold=True, size=12,
+                        wrap=wrap)
         for pos, c in zip(positions, card["cards"]):
             chosen = bool(pick) and c.get("augment_id") == pick
-            value = (f"{c['score']:+.1f}" if numbers and c.get("score") is not None else c.get("tier", ""))
+            value = (f"{c['score']:+.1f}" if numbers and c.get("score") is not None
+                     else i18n.tier_word(c.get("tier", ""), lg))
             fg = VERDICT_COLOR["best"] if chosen else TIER_COLOR.get(c.get("tier"), FG)
             self._label(f"{pos}  {c['name']}  ·  {value}", fg=fg, bold=chosen, wrap=wrap)
             for h in c.get("hints", [])[:1]:
                 self._label("     " + h, fg=DIM, size=8, wrap=wrap)
         if card.get("reason"):
             self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
-        for line in short_plan(card.get("plan", [])):
-            self._label("· " + line, size=9, wrap=wrap)
+        for line in card.get("panel_plan") or short_plan(card.get("plan", [])):
+            self._label("·\u00a0" + line, size=9, wrap=wrap)   # no-break: Tk wraps only at spaces
         if card.get("credit_url"):
             link = self._label(card.get("credit_text", "Data: AramMeta"), fg=LINK, size=9)
             link.configure(cursor="hand2")
             url = card["credit_url"]
             link.bind("<ButtonPress-1>", lambda e: webbrowser.open(url))
-        foot = ("numbers = win-rate points vs this champion's average · " if numbers else "") + "right-click to hide"
+        foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
         self._label(foot, fg=DIM, size=8, wrap=wrap)
         self.root.update_idletasks()
         if self._moved:

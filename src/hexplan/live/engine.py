@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from .. import recommend as R
+from . import i18n
 from ..model import Model, score_offers
 from ..show import latest_dir
 from ..sources import read_json
@@ -111,6 +112,14 @@ class Recommender:
         local = (self.static.champion_names or {}).get(self.locale, {}).get(cid)
         return local if local and self.locale != "en_us" else self.static.champion_name(cid)
 
+    @property
+    def lang(self) -> str:
+        return i18n.lang(self.locale)
+
+    def augment_by_english(self, en: str) -> str:
+        aid = next((a for a, x in self.static.augments.items() if x.get("name") == en), None)
+        return self.display_name(aid) if aid else en
+
     def localize(self, text: str) -> str:
         """Item names in the client's language, so the plan matches the shop."""
         names = (self.static.item_names or {}).get(self.locale) if self.locale != "en_us" else None
@@ -127,15 +136,17 @@ class Recommender:
         if cid and cid not in self._ctx:
             self._ctx[cid] = R._context(cid, self.model, self.static, self.am)
 
-    def _held_hints(self, cid: str, aid: str, held: list[str], feats) -> list[str]:
+    def _held_combos(self, cid: str, aid: str, held: list[str]) -> list[dict]:
         """Curated combos (arammayhem.com, editorial) that this augment completes with ones already held."""
         out = []
         for c in self.combos:
             if c.get("champion_id") == cid and aid in c["augment_ids"] and set(held) & set(c["augment_ids"]):
-                others = [self.display_name(a) for a in c["augment_ids"] if a != aid]
-                tag = "/".join(c.get("types") or []) or "listed"
-                out.append(f"combo with {' + '.join(others)} ({tag}, curated)")
+                out.append({"with": [self.display_name(a) for a in c["augment_ids"] if a != aid],
+                            "types": list(c.get("types") or [])})
         return out
+
+    def _combo_text(self, combo: dict) -> str:
+        return i18n.t("combo", self.lang, others=" + ".join(combo["with"]), tag=i18n.combo_tag(combo["types"], self.lang))
 
     def recommend(self, cid: str | None, offered: list[str | None], rnd: int | None,
                   items: list[str] | None = None, held: list[str] | None = None,
@@ -151,9 +162,10 @@ class Recommender:
         out = {"champion_id": cid, "champion": self.champion_display(cid), "round": rnd,
                "round_estimated": round_estimated, "patch": self.patch, "cards": cards, "best": None,
                "tie_break": None, "pick": None, "plan": [], "advice": "", "reason": "",
-               "items": [st.item_name(i) for i in items or []], "held": [self.display_name(h) for h in held]}
+               "items": [st.item_name(i) for i in items or []], "held": [self.display_name(h) for h in held],
+               "lang": self.lang, "panel_plan": []}
         if not cid:
-            out["reason"] = out["advice"] = "Champion unknown: the game's local data feed isn't answering."
+            out["reason"] = out["advice"] = i18n.t("no_champion", self.lang)
             return out
         self.prepare(cid)
         feats, _cfg = self._ctx[cid]
@@ -165,7 +177,8 @@ class Recommender:
             if r:
                 c.update(score=r["score"], verdict=r["verdict"], games=r.get("games"), tier=tier(r["score"]))
             if c["augment_id"] and held:
-                c["hints"] = self._held_hints(cid, c["augment_id"], held, feats)
+                c["combos"] = self._held_combos(cid, c["augment_id"], held)
+                c["hints"] = [self._combo_text(x) for x in c["combos"]]
         out["best"] = res["best"]
         advice = res["advice"]
         for a in known:
@@ -179,34 +192,37 @@ class Recommender:
             tied = [res["best"], *res["ties"]]
             out["tie_break"] = max(tied, key=lambda a: R.fit_score(feats, st, cid, a, planned))
         out["pick"] = out["tie_break"] or out["best"]
-        out["reason"] = _reason(out, res)
+        out["reason"] = _reason(out, res, self.lang, self._combo_text)
         if out["pick"]:
-            lines = R.plan(cid, out["pick"], st, self.data_root, self.model, owned=items)
-            out["plan"] = [self.localize(ln[2:] if ln.startswith("- ") else ln) for ln in lines
-                           if not ln.startswith("- Not in public data")]
+            lines = [ln[2:] if ln.startswith("- ") else ln
+                     for ln in R.plan(cid, out["pick"], st, self.data_root, self.model, owned=items)
+                     if not ln.startswith("- Not in public data")]
+            out["plan"] = [self.localize(ln) for ln in lines]
+            out["panel_plan"] = [self.localize(i18n.plan_line(ln, self.lang, self.augment_by_english))
+                                 for ln in i18n.short_plan(lines)]
         text = credit(st, cid)
         m = re.search(r"https?://\S+?(?=\)|$)", text)
         out["credit_text"], out["credit_url"] = "Data: AramMeta", (m.group(0) if m else "https://arammeta.com/")
         return out
 
 
-def _reason(out: dict, res: dict) -> str:
-    """One line on why the pick, without numbers (the overlay's default)."""
+def _reason(out: dict, res: dict, lg: str = i18n.EN, combo_text=None) -> str:
+    """One line on why the pick, without numbers (the overlay's default), in the panel's language."""
     cards = {c["augment_id"]: c for c in out["cards"] if c["augment_id"]}
     best, tie, pick = out["best"], out["tie_break"], out["pick"]
     if not best:
-        return "No data for these augments on this champion."
+        return i18n.t("no_data", lg)
     if "consider a reroll" in res["advice"]:
-        return "All of them are below this champion's average: consider a reroll."
-    combo = [h for h in cards[pick].get("hints", []) if h.startswith("combo")]
+        return i18n.t("reroll", lg)
+    # only combos the curators did not mark as a trap or a bug count as a reason to pick
+    combos = [c for c in cards[pick].get("combos", []) if not {"trap", "bug"} & set(c["types"])]
     if tie and tie != best:
-        return (f"Near tie with {cards[best]['name']}; {cards[tie]['name']} fits this champion and its items "
-                "better.")
+        return i18n.t("tie_fit", lg, best=cards[best]["name"], pick=cards[tie]["name"])
     if res.get("ties"):
-        return "Near tie with " + ", ".join(cards[a]["name"] for a in res["ties"]) + "; this one fits better."
-    if combo:
-        return "Best for this champion, and a " + combo[0] + "."
-    return "Best for this champion" + (" in this round." if out.get("round") else ".")
+        return i18n.t("tie", lg, others=i18n.t("sep", lg).join(cards[a]["name"] for a in res["ties"]))
+    if combos and combo_text:
+        return i18n.t("best_combo", lg, combo=combo_text(combos[0]))
+    return i18n.t("best_round" if out.get("round") else "best", lg)
 
 
 def format_text(card: dict) -> str:

@@ -308,3 +308,45 @@ def test_update_reason(tmp_path):
     old = _time.time() - 20 * 86400
     os.utime(am / "manifest.json", (old, old))
     assert update_reason(tmp_path, "16.24.1") == "statistics are 20 days old"
+
+
+def test_panel_language_follows_the_client():
+    from hexplan.live import i18n
+
+    assert [i18n.lang(x) for x in ("en_us", "zh_my", "zh_cn", "zh_tw", None)] == \
+        ["en", "zh_hans", "zh_hans", "zh_hant", "en"]
+    H = i18n.HANS
+    assert i18n.t("pick", H, n="2", name="钝击") == "选第2张：钝击"
+    assert i18n.t("round", "zh_hant", n=3) == "第3輪"
+    assert i18n.tier_word("strong", H) == "强" and i18n.tier_word("strong", "en") == "strong"
+    assert i18n.archetype("AS / on-hit / Heartsteel", H) == "攻速命中/Heartsteel"
+    assert i18n.archetype("AP burst / AP burn", H) == "法术爆发/持续法伤"
+    pl = lambda s: i18n.plan_line(s, H, lambda en: "命运之武")
+    assert pl("Items (Crit): Kraken + Collector, then Infinity Edge or Bloodthirster") == \
+        "出装（暴击）：Kraken + Collector，然后 Infinity Edge 或 Bloodthirster"
+    assert pl("Next item (Crit, you have Kraken + Collector): Infinity Edge (+1.0) or Bloodthirster (+0.5)") \
+        .startswith("下一件（暴击，已有 Kraken + Collector）：")
+    assert pl("Finish the core (AP burst): Shadowflame, then Rabadon's Deathcap") == \
+        "补完核心（法术爆发）：Shadowflame，然后 Rabadon's Deathcap"
+    assert pl("Skills: max Q>E>W, order QWEQQRQEQEREEWW") == "加点：主Q>E>W，顺序 QWEQQRQEQEREEWW"
+    assert pl("Quest requirement: build Sunfire Aegis (not among this champion's usual items).") == \
+        "任务要求：出Sunfire Aegis。"
+    assert pl("Weapon of Destiny: best first pick Trinity Force (lift +2.0 pp).") == "命运之武：首选Trinity Force。"
+    assert pl("Something new") == "Something new"                       # unknown lines stay as they are
+    assert i18n.plan_line("Skills: max Q>E>W, order QWE", "en") == "Skills: max Q>E>W, order QWE"
+
+
+def test_reason_in_chinese_and_trap_combos_are_not_a_reason():
+    from hexplan.live import i18n
+    from hexplan.live.engine import _reason
+
+    cards = [{"augment_id": "1", "name": "钝击", "combos": [{"with": ["练腿日"], "types": ["trap"]}]},
+             {"augment_id": "2", "name": "化虚为实"}]
+    out = {"cards": cards, "best": "1", "tie_break": None, "pick": "1", "round": 2}
+    res = {"advice": "", "ties": []}
+    text = lambda c: i18n.t("combo", i18n.HANS, others=" + ".join(c["with"]), tag=i18n.combo_tag(c["types"], i18n.HANS))
+    assert _reason(out, res, i18n.HANS, text) == "本轮这名英雄的最佳选择。"
+    cards[0]["combos"][0]["types"] = ["god"]
+    assert _reason(out, res, i18n.HANS, text) == "这名英雄的最佳选择，与 练腿日 组合（神级，精选）。"
+    out.update(tie_break="2", pick="2")
+    assert _reason(out, {"advice": "", "ties": ["2"]}, i18n.HANS, text) == "与钝击很接近；化虚为实更适合这名英雄和当前出装。"

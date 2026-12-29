@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import i18n
 from . import layout as L
 from .engine import format_text
 from .match import AugmentMatcher, is_stat_shard, normalize
@@ -302,7 +303,8 @@ class LiveLoop:
             card = {"champion": "?", "round": offer.round, "cards": [
                 {"augment_id": a, "name": self.rec.display_name(a), "score": None, "tier": "no data", "hints": []}
                 for a in offer.ids], "best": None, "tie_break": None, "pick": None, "plan": [],
-                "reason": "Couldn't score this offer (see data/live/errors.log).", "held": []}
+                "reason": i18n.t("no_score", i18n.lang(getattr(self.rec, "locale", None))), "held": [],
+                "lang": i18n.lang(getattr(self.rec, "locale", None))}
         card["show_numbers"] = self.show_numbers
         # the card frame is a little wider than its title box
         card["cards_right"] = self.layout.boxes(win.width, win.height, count)[-1][2] + int(0.02 * win.height)
