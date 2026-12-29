@@ -358,15 +358,48 @@ class LiveLoop:
         return TICK_S
 
 
-def data_age_note(rec) -> str | None:
-    """A hint when the statistics are older than a patch is likely to last."""
+def _major_minor(version: str) -> tuple[int, ...]:
     try:
-        age = (time.time() - (rec.am / "manifest.json").stat().st_mtime) / 86400
+        return tuple(int(x) for x in str(version).split(".")[:2])
+    except ValueError:
+        return ()
+
+
+def update_reason(data_root: Path, latest_version: str | None = None) -> str | None:
+    """Why the statistics should be refreshed before playing, or None if they are current: none yet, a newer
+    game patch on Data Dragon than the statistics' patch, or older than STALE_DAYS."""
+    from ..show import latest_dir
+    from ..sources import read_json
+
+    am = latest_dir(data_root / "processed" / "arammeta")
+    if am is None or not (data_root / "static" / "static.json").is_file():
+        return "no statistics downloaded yet"
+    patch = (read_json(am / "manifest.json") or {}).get("patch", "")
+    if latest_version is None:
+        try:
+            import requests
+
+            latest_version = requests.get("https://ddragon.leagueoflegends.com/api/versions.json",
+                                          timeout=5).json()[0]
+        except Exception:
+            latest_version = None
+    if latest_version and _major_minor(latest_version) > _major_minor(patch):
+        return f"game patch {'.'.join(map(str, _major_minor(latest_version)))} is out; statistics are for {patch}"
+    try:
+        age = (time.time() - (am / "manifest.json").stat().st_mtime) / 86400
     except OSError:
         return None
     if age > STALE_DAYS:
-        return (f"Statistics are {age:.0f} days old (patch {rec.patch}). After a new patch, run "
-                "`uv run python -m hexplan refresh --skip-tencent` (a few minutes).")
+        return f"statistics are {age:.0f} days old"
+    return None
+
+
+def data_age_note(rec) -> str | None:
+    """A hint when the statistics are behind (checked without downloading anything big)."""
+    reason = update_reason(rec.data_root)
+    if reason:
+        return (f"Note: {reason}. Run `uv run python -m hexplan live --update` (or `hexplan refresh`) to refresh, "
+                "a few minutes.")
     return None
 
 

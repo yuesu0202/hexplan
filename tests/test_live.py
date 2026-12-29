@@ -288,3 +288,23 @@ def test_real_game_zh_my_titles_match():
                         "1386": ["Spin Me Right Round", "极速回旋"]})
     reads = ["钝击", "化虚为实", "终极循环", "练腿日", "质变：金色", "极速回旋"]
     assert [m.match(t)[0] for t in reads] == ["1007", "1056", "3055", "1305", "1237", "1386"]
+
+
+def test_update_reason(tmp_path):
+    import json as _json
+    import os
+    import time as _time
+
+    from hexplan.live.runner import update_reason
+
+    assert update_reason(tmp_path, "16.24.1") == "no statistics downloaded yet"
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "static.json").write_text("{}", encoding="utf-8")
+    am = tmp_path / "processed" / "arammeta" / "16.24"
+    am.mkdir(parents=True)
+    (am / "manifest.json").write_text(_json.dumps({"patch": "16.24"}), encoding="utf-8")
+    assert update_reason(tmp_path, "16.24.1") is None
+    assert update_reason(tmp_path, "17.1.1") == "game patch 17.1 is out; statistics are for 16.24"
+    old = _time.time() - 20 * 86400
+    os.utime(am / "manifest.json", (old, old))
+    assert update_reason(tmp_path, "16.24.1") == "statistics are 20 days old"

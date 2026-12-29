@@ -91,7 +91,7 @@ Revised 2026-12-27, after the Riot API turned out not to serve Mayhem:
 | 4. Interface | `hexplan recommend Ahri --round 2 --offered a b c [--items ...] [--held ...]` | Done (CLI) |
 | 5. Category fit | Augment mechanics (descriptions + Riot augment groups) x champion (class, kit text, Riot group weights, results with similar augments) x items; tested as a shrinkage prior (`category.py`, `features.py`) | Done |
 | 6. Refresh | `hexplan refresh`: fetch all sources, find the previous patch's snapshot, analyze, recalibrate, log (`pipeline.py`) | Done |
-| 8. Live | `hexplan live`: OCR of the three card titles (layout from window height, self-calibrating), Riot's local Live Client Data API for champion and items, round tracking, overlay window, game log (`src/hexplan/live/`) | Works on a real offer (4 cards, zh_MY client); held augments not detected yet |
+| 8. Live | `hexplan live`: OCR of the three card titles (layout from window height, self-calibrating), Riot's local Live Client Data API for champion and items, round tracking, overlay window, game log (`src/hexplan/live/`) | Works on a real offer (4 cards, zh_MY client); picks from clicks (not yet seen in a real game) |
 | 7. Combinations | Synergy = departure from additive lifts, within round, shrunk toward pool x pool. Needs pair counts: asked arammeta (draft issue); until then curated combos (arammayhem.com, editorial) and shared-mechanics hints | Waiting on data |
 
 ## 6. Results so far (2026-12-27; numbers regenerate with `hexplan analyze`, see FINDINGS.md)
@@ -148,6 +148,19 @@ Live helper (2026-12-28). Nothing is typed during a game:
   OCR read all of them exactly. The NA Simplified Chinese client uses Riot's **zh_MY** names, not zh_CN
   (质变：金色 vs 质变：黄金阶); with zh_MY all six titles seen matched exactly.
 - Overlay: shown with WS_EX_NOACTIVATE so it never takes focus from the game; placed right of the last card.
+- Picks (2026-12-29): the feed has no augments, so a left click on a card followed by the offer closing is the
+  pick; a click followed by that card changing is a reroll. Held augments feed the next recommendation (curated
+  combos). Rounds: counted from offers; when started mid-game, estimated from the level (Mayhem offers at levels
+  3/7/11/15, LoL wiki). The first real offer came at level 11, consistent with round 3.
+- Display: tier words (strong / good / average / weak) by default, numbers with `--show-numbers`. Riot asks
+  developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); Riot's general policy says
+  products "should not remove game decisions, but may highlight decisions that are important and give multiple
+  choices"; Riot's support page lists "drawing conclusions for you during gameplay" as a concern. The only
+  explicit augment-win-rate display ban found is for TFT (Overwolf's Riot compliance guide). hexplan is a
+  personal research tool; not registered with Riot.
+- CPU: OCR runs only when two title boxes look like titles (dark card background, bright text; separates all
+  real offer frames from all gameplay frames seen), plus a forced read every 3 s.
+- Item and champion names in the client language from Data Dragon (zh_MY etc.), so the plan matches the shop.
 - Data request for augment pairs and augment x item posted to arammeta: Lanternko/arammeta#116.
 
 Original plan, for the record:

@@ -10,7 +10,42 @@ Status: the Riot API does not serve Mayhem matches (Riot keeps them private), so
 statistics: [arammeta](https://arammeta.com/) (TW server) for augments and items, and Tencent's official per-champion
 statistics (Chinese server) for skill order. See DESIGN.md section 3.
 
-## Setup
+## Quick start: the in-game helper (Windows)
+
+1. Install [uv](https://docs.astral.sh/uv/) and [Git](https://git-scm.com/), then clone this repo.
+2. In League, set **Video > Window Mode** to **Borderless** (or Windowed).
+3. Double-click **`hexplan-live.cmd`** before or during a game. The first run installs the packages and downloads
+   the statistics (a few minutes); later runs refresh them only when a new patch is out.
+4. Play. When the augment cards appear, a small panel opens right of the cards:
+
+   ```
+   Ahri · round 2
+   Pick card 2: Eureka
+   1  Mystic Punch  ·  weak
+   2  Eureka  ·  strong
+   3  Infinite Recursion  ·  strong
+   Near tie with Infinite Recursion; Eureka fits this champion and its items better.
+   · Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap
+   · Skills: max Q>E>W, order QWEQQRQEQEREEWW
+   Data: AramMeta
+   ```
+
+   It never takes focus from the game. Drag it to move it; right-click to hide it. Clicking a card hides it.
+   Names follow your client's language (English or Chinese).
+5. Close the console window to stop. `uv run python -m hexplan live --report` lists the games it logged, your
+   picks and how often you followed the recommendation.
+
+Start it before the first augment offer if you can: it counts offers to know the pick round (started later, it
+estimates the round from your level). Options: `--show-numbers` (win-rate points instead of tier words),
+`--no-overlay` (console only), `--save-frames` (save card images for debugging).
+
+hexplan live reads screen pixels and Riot's local Live Client Data API only: no game memory, no injection, no
+simulated input. It is a personal research tool, not registered with Riot. Riot asks developers not to publish
+Mayhem win rates and prefers tools that highlight decisions and leave them to the player, which is why the panel
+shows tiers and a suggestion rather than numbers by default. Check Riot's third-party policies before sharing it
+as a product.
+
+## Setup (development)
 
 Python 3.11+ and [uv](https://docs.astral.sh/uv/):
 

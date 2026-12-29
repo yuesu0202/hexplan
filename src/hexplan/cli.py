@@ -145,6 +145,19 @@ def _live(args) -> int:
     try:
         if args.image:
             return runner.read_images(args.image, args.data, champion=args.champion, rnd=args.round, items=args.items)
+        if args.update:
+            reason = runner.update_reason(args.data)
+            if reason:
+                from .pipeline import refresh
+
+                print(f"Refreshing statistics ({reason}); this takes a few minutes...", flush=True)
+                try:
+                    refresh(args.data, out=args.data / "FINDINGS.md", tencent=True)
+                except Exception as e:     # offline or a source is down: play with what we have, if anything
+                    print(f"Refresh failed ({e.__class__.__name__}: {e}); using the statistics already here.",
+                          file=sys.stderr)
+            else:
+                print("Statistics are up to date.", flush=True)
         if args.report:
             from .live.report import report
 
@@ -203,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     lv.add_argument("--show-numbers", action="store_true",
                     help="show win-rate points in the window, not only tier words")
     lv.add_argument("--report", action="store_true", help="summarise the games hexplan live has logged")
+    lv.add_argument("--update", action="store_true",
+                    help="first refresh the statistics if a new patch is out or they are old (a few minutes)")
 
     rf = sub.add_parser("refresh", help="per-patch routine: fetch everything, find the previous patch, analyze")
     rf.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
