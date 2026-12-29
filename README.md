@@ -79,17 +79,18 @@ data is CC BY 4.0.
 
 ## How `hexplan live` works
 
-- **Cards:** it grabs only the three card-title boxes from the game window about three times a second and reads
+- **Cards:** Mayhem offers four cards (three-card offers are handled too). It grabs only the card-title boxes from the game window about three times a second and reads
   them with RapidOCR. The game scales the cards with the window height, so the boxes are fixed in those units
   (default positions from aramhex's calibration). If they read nothing, full text detection finds the titles and
   the measured layout is saved to `data/live/layout.json`. Titles are matched only against Mayhem augment names,
-  in English, Simplified and Traditional Chinese.
+  in English and Chinese (zh_MY, which is the NA client's Simplified Chinese; zh_CN; zh_TW).
 - **Champion and items:** Riot's Live Client Data API (`127.0.0.1:2999`), which Riot provides for tools like
   this. It's local and read-only. It does not list augments, so the augments you hold aren't known yet.
 - **Pick round:** counted from the offers it sees (a card reroll stays in the same round). If hexplan starts
   mid-game, the round is unknown and the score uses all rounds.
 - **The window:** pick, scores (win-rate points against the champion's average), the reason, the item and skill
-  plan, and a clickable "Data: AramMeta" link. Drag to move, right-click to hide.
+  plan, and a clickable "Data: AramMeta" link, right of the last card. It never takes focus from the game.
+  Drag to move, right-click to hide.
 - It reads screen pixels only: no game memory, no injection, no simulated input. Logs stay in `data/live/`.
 
 ## Data and privacy
