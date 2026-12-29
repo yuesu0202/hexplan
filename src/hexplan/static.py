@@ -18,8 +18,10 @@ DDRAGON = "https://ddragon.leagueoflegends.com"
 # Mayhem augments share this file with Arena; ids match the Tencent ids aramhex uses.
 AUGMENTS_URL = ("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/"
                 "global/default/v1/cherry-augments.json")
-# Augment names as the game client shows them in other languages, for reading the cards off the screen.
-NAME_LOCALES = ("zh_cn", "zh_tw")
+# Augment names as the game client shows them in other languages, for reading the cards off the screen. On Riot's
+# servers outside China (NA included) the Simplified Chinese client is zh_MY, whose names differ from zh_CN
+# (checked in a real game: 钝击, 化虚为实, 质变：金色 are zh_MY).
+NAME_LOCALES = ("zh_my", "zh_cn", "zh_tw")
 
 
 def augment_names_url(locale: str) -> str:

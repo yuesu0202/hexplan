@@ -144,7 +144,7 @@ def format_text(card: dict) -> str:
     """The same content as the overlay, as plain text (console and log)."""
     head = f"{card['champion']}" + (f", round {card['round']}" if card.get("round") else ", round unknown")
     lines = [head + f"  (TW data, patch {card.get('patch', '?')})"]
-    for pos, c in zip(("left", "middle", "right", "4th"), card["cards"]):
+    for pos, c in zip(("card 1", "card 2", "card 3", "card 4"), card["cards"]):
         score = f"{c['score']:+.1f} pp" if c.get("score") is not None else ("not read" if c["verdict"] == "unread"
                                                                           else "no data")
         lines.append(f"  {pos:<6} {c['verdict'].upper():<7} {c['name']}: {score}")

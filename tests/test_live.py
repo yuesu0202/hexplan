@@ -236,3 +236,26 @@ def test_matcher_chinese_names_and_shards():
     assert m.match("属性")[0] == "4"                       # punctuation dropped, still exact
     assert m.match("属牲")[0] is None                      # short names need an exact read
     assert is_stat_shard("韧性碎片") and not is_stat_shard("泰坦的坚决")
+
+
+def test_panel_sits_right_of_four_cards_or_at_the_edge():
+    from hexplan.live.overlay import MIN_WIDTH, placement
+
+    w, h = 2560, 1440
+    right = L.DEFAULT.boxes(w, h, 4)[-1][2] + int(0.02 * h)
+    x, width = placement(right, 0, w, h)
+    assert x > right and x + width <= w and width >= MIN_WIDTH
+    x, width = placement(1900, 0, 1920, 1080)           # no room: pinned to the right edge at minimum width
+    assert width == MIN_WIDTH and x + width <= 1920
+    x, width = placement(None, 100, 1920, 1080)
+    assert x + width <= 100 + 1920
+
+
+def test_real_game_zh_my_titles_match():
+    """Titles read from a real NA game in the Simplified Chinese client (zh_MY names, 16.24)."""
+    m = AugmentMatcher({"1007": ["Blunt Force", "钝击"], "1056": ["Mind to Matter", "化虚为实"],
+                        "3055": ["Ultimate Recursion", "终极循环往复", "终极循环"], "1305": ["Leg Day", "练腿日"],
+                        "1237": ["Transmute: Gold", "质变：黄金阶", "质变：金色"],
+                        "1386": ["Spin Me Right Round", "极速回旋"]})
+    reads = ["钝击", "化虚为实", "终极循环", "练腿日", "质变：金色", "极速回旋"]
+    assert [m.match(t)[0] for t in reads] == ["1007", "1056", "3055", "1305", "1237", "1386"]

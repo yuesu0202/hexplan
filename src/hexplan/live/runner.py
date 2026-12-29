@@ -92,7 +92,7 @@ def read_frame(frame: np.ndarray, layout: L.Layout, reader, matcher) -> tuple[tu
     """A full window image -> (offer ids or None, reads, card count), trying 3 then 4 cards."""
     h, w = frame.shape[:2]
     reads: list[dict] = []
-    for count in (3, 4):
+    for count in (4, 3):
         reads = read_cards(frame, layout.boxes(w, h, count), reader, matcher)
         ids = offer_ids(reads)
         if ids:
@@ -172,6 +172,7 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
         state, last_feed, last_detect, sampled, ended = None, 0.0, 0.0, False, False
         last_thumb, last_reads, shown = None, None, None
         last_saved, saved = 0.0, 0
+        last_count = 4          # Mayhem offers four cards (16.24); three-card offers are tried too
         while not stop.is_set():
             now = time.monotonic()
             if now - last_feed >= FEED_S:
@@ -211,10 +212,12 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
                 ids, reads = last_reads
             else:
                 ids, reads = None, []
-                for boxes in (boxes3, boxes4):
+                order = (boxes4, boxes3) if last_count == 4 else (boxes3, boxes4)
+                for boxes in order:
                     reads = read_cards(img, _relative(boxes, region), reader, matcher)
                     ids = offer_ids(reads)
                     if ids:
+                        last_count = len(boxes)
                         break
                 last_thumb, last_reads = thumb, (ids, reads)
             if ids:
@@ -228,6 +231,8 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
                     items = state.items if state else []
                     rec.detect_locale(reads)
                     card = rec.recommend(cid, list(ids), offer.round, items)
+                    # the card frame is a little wider than its title box
+                    card["cards_right"] = layout.boxes(win.width, win.height, len(ids))[-1][2] + int(0.02 * win.height)
                     post("show", card, win)
                     echo(format_text(card))
                     log.event("offer", champion_id=cid, round=offer.round, rerolls=offer.rerolls,
@@ -323,7 +328,7 @@ def read_images(paths: list[Path], data_root: Path, champion: str | None = None,
                     L.save(layout, layout_path)
                     how += f"; saved to {layout_path}"
         echo(f"== {path.name} ({w}x{h}): read with {how}")
-        for pos, r in zip(("left", "middle", "right", "4th"), reads):
+        for pos, r in zip(("card 1", "card 2", "card 3", "card 4"), reads):
             name = rec.static.augments.get(r["augment_id"] or "", {}).get("name", "-")
             echo(f"  {pos:<6} read {r['text']!r} (ocr {r['conf']:.2f}) -> {name} (similarity {r['similarity']:.0f})")
         if not ids:

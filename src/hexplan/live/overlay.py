@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import queue
 import re
+import sys
 import webbrowser
 
 BG = "#15171c"
@@ -18,6 +19,44 @@ DIM = "#9ca3af"
 LINK = "#7cb3ff"
 VERDICT_COLOR = {"best": "#4ade80", "ok": FG, "reroll": DIM, "nodata": DIM, "unread": DIM}
 WIDTH_H = 0.30          # window width as a share of the game window height
+MIN_WIDTH = 240
+GWL_EXSTYLE = -20
+WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
+SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
+HWND_TOPMOST = -1
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
+
+
+def _user32():
+    """user32 with argument types set: window handles are pointer-sized, and HWND_TOPMOST (-1) must not be
+    passed as a 32-bit int."""
+    import ctypes
+    from ctypes import wintypes
+
+    u = ctypes.windll.user32
+    u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                               ctypes.c_int, wintypes.UINT]
+    u.SetWindowPos.restype = wintypes.BOOL
+    u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    long_ptr = ctypes.c_ssize_t
+    get = getattr(u, "GetWindowLongPtrW", u.GetWindowLongW)
+    set_ = getattr(u, "SetWindowLongPtrW", u.SetWindowLongW)
+    get.argtypes, get.restype = [wintypes.HWND, ctypes.c_int], long_ptr
+    set_.argtypes, set_.restype = [wintypes.HWND, ctypes.c_int, long_ptr], long_ptr
+    return u, get, set_
+
+
+def placement(cards_right: int | None, left: int, width: int, height: int) -> tuple[int, int]:
+    """(screen x, window width) for the panel. cards_right: the last card's right edge inside the game window."""
+    margin = int(0.012 * height)
+    want = int(WIDTH_H * height)
+    if cards_right is None:
+        return left + width - want - margin, want
+    free = width - cards_right - 2 * margin
+    w = min(want, free)
+    if w < MIN_WIDTH:
+        return left + width - MIN_WIDTH - 4, MIN_WIDTH
+    return left + cards_right + margin, w
 
 
 def short_plan(plan: list[str], limit: int = 4) -> list[str]:
@@ -43,21 +82,54 @@ class Overlay:
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         try:
-            self.root.attributes("-alpha", 0.93)
+            self.root.attributes("-alpha", 0.97)
         except tk.TclError:
             pass
         self.root.configure(bg=BG)
-        self.root.withdraw()
+        self._hwnd = self._no_activate()
+        self._hide()
         self.frame = tk.Frame(self.root, bg=BG, padx=10, pady=8)
         self.frame.pack(fill="both", expand=True)
         self._q: queue.Queue = queue.Queue()
         self._drag = None
         self._moved: tuple[int, int] | None = None
         self._stopping = False
+        self._size, self._shown_at = (300, 200), (0, 0)
         for w in (self.root, self.frame):
             w.bind("<ButtonPress-1>", self._start_drag)
             w.bind("<B1-Motion>", self._do_drag)
-            w.bind("<Button-3>", lambda e: self.root.withdraw())
+            w.bind("<Button-3>", lambda e: self._hide())
+
+    # --- showing without taking focus from the game (Windows) ---
+    def _no_activate(self) -> int | None:
+        """Give the window WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW: clicks reach it, but it never becomes the active
+        window, so the game keeps keyboard focus, and it has no taskbar button."""
+        if sys.platform != "win32":
+            return None
+        self.root.update_idletasks()
+        try:
+            hwnd = int(self.root.wm_frame(), 16)
+            _, get, set_ = _user32()
+            set_(hwnd, GWL_EXSTYLE, get(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
+            return hwnd
+        except Exception:
+            return None
+
+    def _hide(self) -> None:
+        if self._hwnd:
+            _user32()[0].ShowWindow(self._hwnd, SW_HIDE)
+        else:
+            self.root.withdraw()
+
+    def _reveal(self, x: int, y: int, w: int, h: int) -> None:
+        if self._hwnd:
+            # Position through Windows: Tk doesn't move a window it didn't map itself.
+            _user32()[0].SetWindowPos(self._hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        else:
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+            self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
 
     # --- thread-safe entry points ---
     def post(self, *msg) -> None:
@@ -78,7 +150,7 @@ class Overlay:
                 if kind == "show":
                     self._show(*msg[1:])
                 elif kind == "hide":
-                    self.root.withdraw()
+                    self._hide()
                 elif kind == "quit":
                     self._stopping = True
             if self._stopping or should_stop():
@@ -90,13 +162,14 @@ class Overlay:
         self.root.mainloop()
 
     def _start_drag(self, e):
-        self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
+        x, y = self._moved or self._shown_at
+        self._drag = (e.x_root - x, e.y_root - y)
 
     def _do_drag(self, e):
         if self._drag:
             x, y = e.x_root - self._drag[0], e.y_root - self._drag[1]
-            self.root.geometry(f"+{x}+{y}")
             self._moved = (x, y)
+            self._reveal(x, y, *self._size)
 
     def _label(self, text, fg=FG, bold=False, size=10, wrap=0, parent=None):
         lbl = self.tk.Label(parent or self.frame, text=text, fg=fg, bg=BG, anchor="w", justify="left",
@@ -104,22 +177,22 @@ class Overlay:
         lbl.pack(fill="x", anchor="w")
         lbl.bind("<ButtonPress-1>", self._start_drag)
         lbl.bind("<B1-Motion>", self._do_drag)
-        lbl.bind("<Button-3>", lambda e: self.root.withdraw())
+        lbl.bind("<Button-3>", lambda e: self._hide())
         return lbl
 
     def _show(self, card: dict, win) -> None:
         for child in self.frame.winfo_children():
             child.destroy()
-        width = max(300, int(WIDTH_H * win.height))
+        x, width = self._placement(card, win)
         wrap = width - 24
         rnd = f"round {card['round']}" if card.get("round") else "round unknown"
         self._label(f"{card['champion']} · {rnd}", fg=DIM, size=9)
         pick = card.get("pick")
-        positions = ("L", "M", "R", "4")
+        positions = ("1", "2", "3", "4")     # cards left to right
         if pick:
             pos = next(p for p, c in zip(positions, card["cards"]) if c.get("augment_id") == pick)
             name = next(c["name"] for c in card["cards"] if c.get("augment_id") == pick)
-            self._label(f"Pick {pos}: {name}", fg=VERDICT_COLOR["best"], bold=True, size=12, wrap=wrap)
+            self._label(f"Pick card {pos}: {name}", fg=VERDICT_COLOR["best"], bold=True, size=12, wrap=wrap)
         for pos, c in zip(positions, card["cards"]):
             score = f"{c['score']:+.1f}" if c.get("score") is not None else "—"
             chosen = pick and c.get("augment_id") == pick
@@ -139,9 +212,15 @@ class Overlay:
         if self._moved:
             x, y = self._moved
         else:
-            x = win.left + win.width - width - int(0.02 * win.height)
             y = win.top + int(0.14 * win.height)
-        self.root.geometry(f"{width}x{self.frame.winfo_reqheight()}+{x}+{y}")
-        self.root.deiconify()
-        self.root.lift()
-        self.root.attributes("-topmost", True)
+        height = self.frame.winfo_reqheight()
+        self.root.geometry(f"{width}x{height}")
+        self._size = (width, height)
+        self._shown_at = (x, y)
+        self._reveal(x, y, width, height)
+
+    @staticmethod
+    def _placement(card: dict, win) -> tuple[int, int]:
+        """Right of the last card, as wide as the space allows (Mayhem shows four cards, which leave about a
+        quarter of the window height free on each side at 16:9)."""
+        return placement(card.get("cards_right"), win.left, win.width, win.height)
