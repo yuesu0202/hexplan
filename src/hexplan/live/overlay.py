@@ -186,6 +186,15 @@ class Overlay:
             self._label(i18n.t("foot", lg), fg=DIM, size=8, wrap=wrap)
             self._finish(x, win, width)
             return
+        if card.get("shop"):                          # while you can buy: items for what you hold and the enemies
+            self._label(f"{card['champion']} · {i18n.t('shop', lg)}", fg=VERDICT_COLOR["best"], bold=True, size=11,
+                        wrap=wrap)
+            for line in card.get("panel_plan", []):
+                self._label("· " + line, size=9, wrap=wrap)
+            self._credit(card)
+            self._label(i18n.t("shop_foot", lg), fg=DIM, size=8, wrap=wrap)
+            self._finish(x, win, width)
+            return
         if card.get("round"):
             rnd = i18n.t("round", lg, n=card["round"]) + (i18n.t("round_est", lg) if card.get("round_estimated") else "")
         else:
@@ -215,14 +224,17 @@ class Overlay:
             self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
         for line in card.get("panel_plan") or short_plan(card.get("plan", [])):
             self._label("·\u00a0" + line, size=9, wrap=wrap)   # no-break: Tk wraps only at spaces
+        self._credit(card)
+        foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
+        self._label(foot, fg=DIM, size=8, wrap=wrap)
+        self._finish(x, win, width)
+
+    def _credit(self, card: dict) -> None:
         if card.get("credit_url"):
             link = self._label(card.get("credit_text", "Data: AramMeta"), fg=LINK, size=9)
             link.configure(cursor="hand2")
             url = card["credit_url"]
             link.bind("<ButtonPress-1>", lambda e: webbrowser.open(url))
-        foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
-        self._label(foot, fg=DIM, size=8, wrap=wrap)
-        self._finish(x, win, width)
 
     def _finish(self, x: int, win, width: int) -> None:
         self.root.update_idletasks()

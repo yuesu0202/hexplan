@@ -53,6 +53,9 @@ S = {
     "no_score": {EN: "Couldn't score this offer (see data/live/errors.log).",
                  HANS: "无法评分（见 data/live/errors.log）。", HANT: "無法評分（見 data/live/errors.log）。"},
     "picked": {EN: "Picked: {name}", HANS: "已选：{name}", HANT: "已選：{name}"},
+    "shop": {EN: "Items", HANS: "出装建议", HANT: "出裝建議"},
+    "shop_foot": {EN: "shown while you can buy (dead or at the start) · right-click to hide",
+                  HANS: "可购买时显示（阵亡或开局）· 右键隐藏", HANT: "可購買時顯示（陣亡或開局）· 右鍵隱藏"},
     "combo": {EN: "combo with {others} ({tag}, curated)", HANS: "与 {others} 组合（{tag}，精选）",
               HANT: "與 {others} 組合（{tag}，精選）"},
 }
@@ -107,7 +110,13 @@ PLAN = {
     "quest": {HANS: "任务要求：出{item}。", HANT: "任務要求：出{item}。"},
     "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
     "weaker": {HANS: "热门但胜率较低（{g}）：{core}，不建议", HANT: "熱門但勝率較低（{g}）：{core}，不建議"},
+    "phys": {HANS: "对面多为物理伤害（{n}）：出护甲，不出魔抗", HANT: "對面多為物理傷害（{n}）：出護甲，不出魔抗"},
+    "magic": {HANS: "对面多为魔法伤害（{n}）：出魔抗，不出护甲", HANT: "對面多為魔法傷害（{n}）：出魔抗，不出護甲"},
+    "tanks": {HANS: "对面坦克多（{who}）：{items}（穿透/按生命值伤害）",
+              HANT: "對面坦克多（{who}）：{items}（穿透/依生命值傷害）"},
+    "healing": {HANS: "对面治疗多（{who}）：{item}（重伤）", HANT: "對面治療多（{who}）：{item}（重傷）"},
     "or": {HANS: " 或 ", HANT: " 或 "},
+    "list": {HANS: "、", HANT: "、"},
 }
 
 
@@ -136,40 +145,54 @@ def archetype(group: str, lg: str) -> str:
 
 ITEM_HEADS = ("Items (", "Next item (", "Finish the core (", "Items for this augment (", "Next item for this augment (")
 WEAKER_HEAD = "Popular but weaker ("       # the champion's most played build, when it wins clearly less
+MATCHUP_HEADS = ("Enemy damage ", "Enemy tanks (", "Enemy healing (")    # matchup.lines(): rules from the enemy team
 
 
 def item_note(plan: list[str]) -> str | None:
     """The line that is specific to this augment, for the small note under its card: an explicit item link
     (upgrade, quest, Weapon of Destiny) or the build that fits its mechanics; None when the advice is the
     champion's usual one."""
-    links = [p for p in plan if not p.startswith(ITEM_HEADS + (WEAKER_HEAD, "Skills:"))]
+    links = [p for p in plan if not p.startswith(ITEM_HEADS + MATCHUP_HEADS + (WEAKER_HEAD, "Skills:"))]
     fitted = [p for p in plan if p.startswith(("Items for this augment (", "Next item for this augment ("))]
     line = (links or fitted or [None])[0]
     return re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", line) if line else None
 
 
-def short_plan(plan: list[str], limit: int = 5) -> list[str]:
+def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: bool = True) -> list[str]:
     """Item links first (quest, upgrade, Weapon of Destiny), then the first item group, the popular build to
-    avoid (if any) and the skill order, each shortened to fit the small window."""
+    avoid (if any), with `matchup` the enemy-team lines, and the skill order, each shortened to fit the small
+    window."""
     item_heads = ITEM_HEADS
-    links = [p for p in plan if not p.startswith(item_heads + (WEAKER_HEAD, "Skills:"))]
+    links = [p for p in plan if not p.startswith(item_heads + MATCHUP_HEADS + (WEAKER_HEAD, "Skills:"))]
     items = [p for p in plan if p.startswith(item_heads)][:1]
     weaker = [p.split(", wins ")[0] for p in plan if p.startswith(WEAKER_HEAD)][:1]
-    skills = [p for p in plan if p.startswith("Skills:")]
-    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items] + weaker
-    for p in skills:
+    enemy = [p for p in plan if p.startswith(MATCHUP_HEADS)] if matchup else []
+    skill_lines = [p for p in plan if p.startswith("Skills:")] if skills else []
+    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items] + weaker + enemy
+    for p in skill_lines:
         m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
         out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
     return out[:limit]
 
 
-def plan_line(line: str, lg: str, aug_name=lambda en: en) -> str:
+def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: en) -> str:
     """One short_plan() line in the panel's language (item names are still English here; the caller localizes
-    them afterwards). `aug_name` maps an English augment name to the client's."""
+    them afterwards). `aug_name` / `champ_name` map an English augment / champion name to the client's."""
     if lg == EN:
         return line
     P = lambda key, **kw: PLAN[key][lg].format(**kw)
     ors = lambda s: s.replace(" or ", PLAN["or"][lg])
+    who = lambda s: PLAN["list"][lg].join(champ_name(c) for c in s.split(", "))
+    m = re.fullmatch(r"Enemy damage mostly (physical|magic) \(([^)]*)\): [^(]*(?: \((.+)\))?", line)
+    if m:
+        n = m[2].replace(" of ", "/")
+        return P("phys" if m[1] == "physical" else "magic", n=n) + (f"（{ors(m[3])}）" if m[3] else "")
+    m = re.fullmatch(r"Enemy tanks \((.+?)\): (.+) \(penetration / damage from their health\)", line)
+    if m:
+        return P("tanks", who=who(m[1]), items=ors(m[2]))
+    m = re.fullmatch(r"Enemy healing \((.+?)\): (.+) \(Grievous Wounds\)", line)
+    if m:
+        return P("healing", who=who(m[1]), item=m[2])
     m = re.fullmatch(r"Items for this augment \((.+?)\): (.+?), then (.+)", line)
     if m:
         return P("items_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))

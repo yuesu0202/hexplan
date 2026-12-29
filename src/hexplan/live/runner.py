@@ -6,6 +6,9 @@ Each tick (about 3 per second):
    skip the read when the pixels haven't changed;
 3. two or more titles matched to Mayhem augments = an offer: score it, show the overlay, log it;
    a left click on a card followed by the offer closing = that card was picked (augments held);
+   no offer and you can buy (ARAM: at the start, while dead, just after respawning) = the item panel: next items
+   for what you hold and the augments held, armor vs magic resist and items against tanks / healing for the
+   enemy team (from the feed: their champions and items);
 4. while the layout hasn't been confirmed on this computer, run full text detection on the card area every few
    seconds to find the titles and save the measured layout.
 
@@ -41,6 +44,8 @@ TITLE_TEXT_MIN = 150    # ... and its brightest pixels (text) at least this
 FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() misses a client theme
 RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
 AFTER_PICK_S = 8.0      # how long the "Picked: X" panel with that augment's plan stays up
+SHOP_START_S = 60.0     # the shop panel shows during the first minute (everyone buys at the start) ...
+SHOP_AFTER_RESPAWN_S = 12.0   # ... while dead, and this long after respawning (still in the fountain)
 
 
 def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatcher) -> list[dict]:
@@ -205,6 +210,10 @@ class LiveLoop:
         self.hidden_at = -1e9
         self.after_until: float | None = None
         self.reopen_logged: dict[int, int] = {}
+        self.shop_on = False
+        self.shop_key = None
+        self.was_dead = False
+        self.alive_until = -1e9
 
     # --- pieces of a tick ---
     def _poll_feed(self, now: float) -> None:
@@ -238,6 +247,9 @@ class LiveLoop:
                            unknown_picks=self.session.unknown_picks)
             self.echo(f"Game over: {st.result}. Held: "
                       + (", ".join(self.rec.display_name(h) for h in self.session.held) or "none recorded"))
+        if self.was_dead and not st.dead:
+            self.alive_until = now + SHOP_AFTER_RESPAWN_S
+        self.was_dead = st.dead
         self.state = st
 
     def _read(self, win) -> tuple[tuple | None, list[dict], int]:
@@ -316,12 +328,14 @@ class LiveLoop:
                 self._show(self.card, win)       # the click wasn't a pick: the offer is still up
             return
         self.shown = offer.ids
+        self.shop_on, self.shop_key = False, None          # the offer panel replaces the item panel
         cid = self.champion or (st.champion_id if st else None)
         items = st.items if st else []
         if self.rec.locale == "en_us" or not st:
             self.rec.detect_locale(reads)
         try:
-            card = self.rec.recommend(cid, list(offer.ids), offer.round, items, self.session.held, offer.estimated)
+            card = self.rec.recommend(cid, list(offer.ids), offer.round, items, self.session.held, offer.estimated,
+                                      enemies=st.enemy_items if st else None)
         except Exception:                 # still show what was read
             self._error("recommend")
             card = {"champion": "?", "round": offer.round, "cards": [
@@ -348,7 +362,7 @@ class LiveLoop:
         st = self.state
         cid = self.champion or (st.champion_id if st else None)
         try:
-            card = self.rec.after_pick(cid, aid, st.items if st else [])
+            card = self.rec.after_pick(cid, aid, st.items if st else [], enemies=st.enemy_items if st else None)
         except Exception:
             self._error("after_pick")
             return
@@ -357,6 +371,46 @@ class LiveLoop:
         card["cards_right"] = (self.card or {}).get("cards_right")
         self._show(card, win)
         self.after_until = now + AFTER_PICK_S
+        self.shop_on, self.shop_key = False, None
+
+    def can_buy(self, now: float) -> bool:
+        """ARAM: you can buy only at the start and while dead (and in the fountain right after respawning)."""
+        st = self.state
+        if st is None or self.ended or st.result:
+            return False
+        return st.dead or st.game_time < SHOP_START_S or now < self.alive_until
+
+    def _shop(self, win, now: float) -> None:
+        """The item panel while you can buy, when no offer or after-pick panel is up."""
+        if self.session.current is not None or self.after_until is not None:
+            return
+        if not self.can_buy(now):
+            if self.shop_on:
+                self._hide()
+                self.shop_on, self.shop_key = False, None
+            return
+        st = self.state
+        cid = self.champion or st.champion_id
+        key = (cid, tuple(st.items), tuple(self.session.held), tuple((c, tuple(i)) for c, i in st.enemy_items),
+               self.rec.locale)
+        if key == self.shop_key and not (self.hidden and self.shop_on):
+            return
+        changed = key != self.shop_key
+        self.shop_key = key
+        try:
+            card = self.rec.shop(cid, list(st.items), list(self.session.held), st.enemy_items)
+        except Exception:
+            self._error("shop")
+            return
+        if not card or not card.get("panel_plan"):
+            return
+        self._show(card, win)
+        self.shop_on = True
+        if changed:
+            self.echo("Items: " + " | ".join(card.get("plan", [])))
+            self.log.event("shop", champion_id=cid, items=list(st.items), held=list(self.session.held),
+                           enemies=[c for c, _ in st.enemy_items], plan=card.get("plan", []),
+                           game_time=round(st.game_time), dead=st.dead)
 
     def _on_nothing(self, win, reads, now: float) -> None:
         closed = self.session.on_nothing(now)
@@ -385,6 +439,10 @@ class LiveLoop:
                 L.save(found, self.layout_path)
                 self.last_thumb = None
                 self.echo(f"Card titles found and layout saved ({found.source}).")
+        try:
+            self._shop(win, now)
+        except Exception:
+            self._error("shop")
         if (self.save_frames and self.saved < MAX_FRAMES and now - self.last_saved >= 5.0
                 and sum(len(normalize(r["text"])) >= 2 and r["conf"] >= 0.7 for r in reads) >= 2):
             self.last_saved, self.saved = now, self.saved + 1

@@ -76,10 +76,10 @@ def quest_items(static: StaticData, augment_id: str) -> list[str]:
     return [iid for _, iid in sorted(hits)]
 
 
-def _next_options(rows: list[dict], owned: set[str], k: int = 2) -> list[dict]:
-    """The group's next-item options not yet owned, best lower confidence bound first (well-sampled ones only,
-    unless none are)."""
-    rows = [o for o in rows if o["option_item"] not in owned]
+def _next_options(rows: list[dict], owned: set[str], k: int = 2, skip: set[str] | None = None) -> list[dict]:
+    """The group's next-item options not yet owned (nor in `skip`), best lower confidence bound first
+    (well-sampled ones only, unless none are)."""
+    rows = [o for o in rows if o["option_item"] not in owned and o["option_item"] not in (skip or ())]
     solid = [o for o in rows if float(o["option_games"] or 0) >= 1000]
     lcb = lambda o: float(o["option_lcb"]) if o["option_lcb"] not in ("", None) else -1.0   # 0.0 is a value
     return sorted(solid or rows, key=lambda o: -lcb(o))[:k]
@@ -117,10 +117,7 @@ def group_profile(static: StaticData, rows: list[dict]) -> dict[str, float]:
     is taken."""
     from . import features as F
 
-    items = {i: 1.0 for i in rows[0]["core"].split("+") if i}
-    for o in rows:
-        items[o["option_item"]] = items.get(o["option_item"], 0.0) + float(o["option_pick"] or 0)
-    return F.build_profile(static, items)
+    return F.build_profile(static, build_items(rows))
 
 
 def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[str, float] | None) -> str | None:
@@ -143,7 +140,7 @@ def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[s
 
 
 def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[str] | None = None,
-               aug: dict[str, float] | None = None) -> list[str]:
+               aug: dict[str, float] | None = None, avoid: set[str] | None = None) -> list[str]:
     """Item advice from arammeta's item groups (a core pair and the best next items after it). With the items
     owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it.
     With the augment's mechanics tags (`aug`) and no core committed yet: the group that fits the augment, if one
@@ -160,7 +157,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         for rows in ranked:
             core = [i for i in rows[0]["core"].split("+") if i]
             if core and set(core) <= have:
-                nxt = _next_options(rows, have, k=3)
+                nxt = _next_options(rows, have, k=3, skip=avoid)
                 if nxt:
                     first = next((o for o in nxt if fits_aug(o)), None)
                     if first is not None and first is not nxt[0]:
@@ -173,7 +170,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
             core = [i for i in rows[0]["core"].split("+") if i]
             missing = [i for i in core if i not in have]
             if core and len(missing) < len(core):
-                nxt = _next_options(rows, have | set(core))
+                nxt = _next_options(rows, have | set(core), skip=avoid)
                 return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
                         + (", then " + " or ".join(pp(o) for o in nxt) if nxt else "")]
     lines = []
@@ -182,14 +179,14 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         g = groups[key][0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
         lines.append(f"Items for this augment ({g['group_name']}): {core}, then "
-                     + " or ".join(pp(o) for o in _next_options(groups[key], set())))
+                     + " or ".join(pp(o) for o in _next_options(groups[key], set(), skip=avoid)))
         ranked = [rs for rs in ranked if rs is not groups[key]]
     shown = ranked[:2 - len(lines)]
     for rows in shown:
         g = rows[0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
         lines.append(f"Items ({g['group_name']}): {core}, then "
-                     + " or ".join(pp(o) for o in _next_options(rows, set())))
+                     + " or ".join(pp(o) for o in _next_options(rows, set(), skip=avoid)))
     popular = max(groups.values(), key=lambda rs: _f(rs[0]["group_games"])) if groups else None
     if shown and popular is not None and popular not in shown and (key is None or popular is not groups[key]):
         gap = _f(shown[0][0].get("group_lift")) - _f(popular[0].get("group_lift"))
@@ -215,9 +212,54 @@ def champion_rows(path: Path, cid: str, field: str = "champion_id") -> list[dict
     return list(_rows_cached(str(path), mtime, cid, field))
 
 
+def build_items(rows: list[dict]) -> dict[str, float]:
+    """An item group as item -> weight: its core items, plus its next-item options weighted by how often each
+    is taken."""
+    items = {i: 1.0 for i in rows[0]["core"].split("+") if i}
+    for o in rows:
+        items[o["option_item"]] = items.get(o["option_item"], 0.0) + float(o["option_pick"] or 0)
+    return items
+
+
+@lru_cache(maxsize=4)
+def _usual_cached(path: str, mtime: float) -> dict[str, dict[str, float]]:
+    out: dict[str, dict[str, float]] = {}
+    for r in read_csv(Path(path)):
+        if r["kind"] == "item" and r["pick"] not in ("", None):
+            out.setdefault(r["champion_id"], {})[r["items"]] = float(r["pick"])
+    return out
+
+
+def usual_items(am: Path) -> dict[str, dict[str, float]]:
+    """Champion -> its items in the data -> pick rate (all champions)."""
+    path = am / "champion_items.csv"
+    try:
+        return _usual_cached(str(path), path.stat().st_mtime)
+    except OSError:
+        return {}
+
+
+def matchup_advice(cid: str, static: StaticData, am: Path, groups: dict[str, list[dict]],
+                   enemies: list[tuple[str, list[str]]] | None, owned: list[str] | None
+                   ) -> tuple[list[str], set[str]]:
+    """(matchup lines, items to leave out of the item advice) for this enemy team."""
+    from . import matchup as MU
+
+    if not enemies or not am:
+        return [], set()
+    usual = usual_items(am)
+    m = MU.matchup(static, enemies, usual)
+    ranked = ranked_groups(groups)
+    build = build_items(ranked[0]) if ranked else None
+    seen = {i for items in usual.values() for i in items}
+    return MU.lines(static, cid, m, usual.get(cid, {}), owned, build, seen), MU.avoid_items(static, m)
+
+
 def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: Model,
-         owned: list[str] | None = None, aug: dict[str, float] | None = None) -> list[str]:
-    """aug: the augment's mechanics tags (features.Features.aug), to fit the item advice to it."""
+         owned: list[str] | None = None, aug: dict[str, float] | None = None,
+         enemies: list[tuple[str, list[str]]] | None = None) -> list[str]:
+    """aug: the augment's mechanics tags (features.Features.aug), to fit the item advice to it. enemies:
+    (champion id, items held) of the enemy team, for the matchup lines."""
     lines = []
     am = latest_dir(data_root / "processed" / "arammeta")
     items = champion_rows(am / "champion_items.csv", cid) if am else []
@@ -250,7 +292,9 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
     if am:
         for r in champion_rows(am / "item_groups.csv", cid):
             groups.setdefault(r["group"], []).append(r)
-    lines += ["- " + ln for ln in item_lines(groups, static, owned, aug)]
+    mu_lines, avoid = matchup_advice(cid, static, am, groups, enemies, owned)
+    lines += ["- " + ln for ln in item_lines(groups, static, owned, aug, avoid)]
+    lines += ["- " + ln for ln in mu_lines]
     tc = latest_dir(data_root / "processed" / "tencent")
     if tc:
         orders = champion_rows(tc / "skill_orders.csv", cid)
@@ -261,7 +305,8 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
             lines.append(f"- Skills: max {o['max_order']} (most played, {float(o['win']) * 100:.1f}% over "
                          f"{o['games']} games, CN server); usual order {seqs.get(o['max_order'], '?')}")
     lines.append("- Not in public data: measured results of items or skill order with this specific augment (the "
-                 "item links above are explicit; \"for this augment\" is a match of its text with item stats).")
+                 "item links above are explicit; \"for this augment\" is a match of its text with item stats)"
+                 + (", or against this enemy team (the enemy lines are rules)." if mu_lines else "."))
     return lines
 
 
@@ -302,7 +347,8 @@ def fit_score(feats, static: StaticData, cid: str, aid: str, planned: dict[str, 
 
 
 def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, data_root: Path,
-           items: list[str] | None = None, held: list[str] | None = None) -> str:
+           items: list[str] | None = None, held: list[str] | None = None,
+           enemies: list[tuple[str, list[str]]] | None = None) -> str:
     from . import features as F
     from .category import mechanics_note
     from .sources.arammayhem import ATTRIBUTION as AM_ATTRIBUTION, load_combos
@@ -387,7 +433,7 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
         out.append("")
         out.append("Plan with " + short(res["best"]) + ":")
         out += plan(cid, res["best"], static, data_root, model, owned=list(item_ids),
-                    aug=feats.aug.get(res["best"]) if feats else None)
+                    aug=feats.aug.get(res["best"]) if feats else None, enemies=enemies)
     sh = model.shrink
     k_round = "inf (rounds add nothing)" if sh.k_round == float("inf") else f"{sh.k_round:.0f}"
     shrink = (f"K = {model.k_prior:.0f} games toward the {model.prior_source}" if model.k_prior

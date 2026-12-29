@@ -24,7 +24,8 @@ NAMES = {"1": "Blunt Force", "2": "Mind to Matter", "3": "Leg Day", "4": "Transm
 LEVEL = {a: 4 * (i + 1) for i, a in enumerate(NAMES)}            # dark background level that encodes each title
 W, H = 1920, 1080
 WIN = Window(1, 0, 0, W, H)
-STATIC = StaticData(champions={"103": "Ahri"}, champion_info={"103": {"ddragon_id": "Ahri"}},
+STATIC = StaticData(champions={"103": "Ahri", "86": "Garen"},
+                    champion_info={"103": {"ddragon_id": "Ahri"}, "86": {"ddragon_id": "Garen"}},
                     champion_names={"zh_my": {"103": "阿狸"}})
 
 
@@ -134,7 +135,10 @@ class Rec:
     def detect_locale(self, reads):
         return self.locale
 
-    def recommend(self, cid, offered, rnd, items=None, held=None, round_estimated=False):
+    def shop(self, cid, items=None, held=None, enemies=None):
+        return None                                  # no item panel unless a test sets one
+
+    def recommend(self, cid, offered, rnd, items=None, held=None, round_estimated=False, enemies=None):
         self.calls.append({"offered": offered, "round": rnd, "held": list(held or [])})
         known = [a for a in offered if a]
         pick = min(known, key=int)
@@ -262,7 +266,7 @@ def test_feed_and_scoring_errors_do_not_stop_card_reading(tmp_path):
 def test_reopened_offer_undoes_the_pick_and_after_pick_panel_times_out(tmp_path):
     clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
     shown = []
-    rec.after_pick = lambda cid, aid, items=None: {"after_pick": True, "lang": "en", "champion": "Ahri",
+    rec.after_pick = lambda cid, aid, items=None, enemies=None: {"after_pick": True, "lang": "en", "champion": "Ahri",
                                                     "picked": NAMES[aid], "panel_plan": ["Items (AP): x"]}
     log = GameLog(tmp_path)
     loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", log,
@@ -285,3 +289,48 @@ def test_reopened_offer_undoes_the_pick_and_after_pick_panel_times_out(tmp_path)
     assert kinds.count("reopened") == 1
     g = games(tmp_path / "log.jsonl")
     assert g[0]["picks"] == []                                             # the pick was undone in the report too
+
+
+def test_item_panel_while_you_can_buy(tmp_path):
+    """ARAM: you buy at the start and while dead. The item panel shows then (with the enemy team from the feed),
+    stays a few seconds after respawning, hides after that, and gives way to an augment offer."""
+    from hexplan.live.runner import SHOP_AFTER_RESPAWN_S
+
+    clock, screen, rec = Clock(), Screen(), Rec()
+    feed = Feed(clock)
+    feed.dead, feed.start = False, 100.0                     # joined after the first minute
+    base_fetch = feed.fetch
+
+    def fetch():
+        d = base_fetch()
+        d["gameData"]["gameTime"] = feed.start + clock.t
+        d["allPlayers"][0]["isDead"] = feed.dead
+        d["allPlayers"].append({"riotId": "Foe#1", "championName": "Garen", "team": "CHAOS",
+                                "rawChampionName": "game_character_displayname_Garen", "items": [], "isDead": False})
+        return d
+
+    feed.fetch = fetch
+    calls, posts = [], []
+    rec.shop = lambda cid, items=None, held=None, enemies=None: (calls.append(enemies) or
+                                                                 {"shop": True, "lang": "en", "champion": "Ahri",
+                                                                  "panel_plan": ["Items (AP): x"], "plan": ["x"]})
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json",
+                    GameLog(tmp_path), post=lambda *m: posts.append((m[0], (m[1] if len(m) > 1 else {}).get("shop"))),
+                    echo=lambda s: None, feed=feed, grabber=screen, window_fn=lambda: WIN,
+                    foreground_fn=lambda w: True, clock=clock)
+    _run(loop, clock, 3)
+    assert posts == []                                       # alive, after the start: can't buy
+    feed.dead = True
+    _run(loop, clock, 6)
+    assert posts == [("show", True)] and calls[-1] == [("86", [])]       # once, with the enemy team
+    feed.dead = False
+    _run(loop, clock, 6 + SHOP_AFTER_RESPAWN_S - 2)
+    assert posts[-1] == ("show", True)                        # still in the fountain
+    _run(loop, clock, 6 + SHOP_AFTER_RESPAWN_S + 2)
+    assert posts[-1] == ("hide", None)
+    feed.dead = True
+    _run(loop, clock, 24)
+    assert posts[-1] == ("show", True)
+    screen.offer = ("1", "2", "3", "4")                        # an offer while dead takes the panel
+    _run(loop, clock, 26)
+    assert posts[-1] == ("show", None)

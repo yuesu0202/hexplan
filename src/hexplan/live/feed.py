@@ -1,9 +1,10 @@
 """Riot's Live Client Data API: https://127.0.0.1:2999/liveclientdata/allgamedata while a game runs.
 
 Riot provides it for third-party tools; it is local (nothing leaves the computer), read-only, and needs no key.
-It gives the champion, items, level, ability levels, gold, game time and the end-of-game result. Whether it lists
-Mayhem augments is unknown until we see a real game, so the parser looks for any field named like "augment" and
-the runner saves one raw sample per game (data/live/, gitignored: it contains the other players' names).
+It gives the champion, items, level, ability levels, gold, game time and the end-of-game result, and for every
+player the champion, items held and whether they are dead. It has no augment fields (checked in real Mayhem
+games); the parser still looks for any field named like "augment", and with --save-frames the runner saves one raw
+sample per game (data/live/, gitignored: it contains the other players' names).
 
 The certificate is Riot's self-signed one for 127.0.0.1, so verification is off for this one local URL only.
 """
@@ -32,6 +33,8 @@ class GameState:
     augments: list[str] = field(default_factory=list)   # names, if the feed lists them
     allies: list[str] = field(default_factory=list)     # champion ids
     enemies: list[str] = field(default_factory=list)
+    enemy_items: list[tuple[str, list[str]]] = field(default_factory=list)   # (champion id, items held)
+    dead: bool = False                          # you can buy only while dead or at the start (ARAM)
 
 
 class Feed:
@@ -137,4 +140,7 @@ def parse(data: dict | None, static) -> GameState | None:
         augments=_find_augments(me) or _find_augments(mine),
         allies=[c for c in (_champion_id(p, static) for p in players if p.get("team") == team) if c],
         enemies=[c for c in (_champion_id(p, static) for p in players if p.get("team") != team) if c],
+        enemy_items=[(c, [i for i in (_item_id(it, static) for it in p.get("items") or []) if i])
+                     for p, c in ((p, _champion_id(p, static)) for p in players if p.get("team") != team) if c],
+        dead=bool(mine.get("isDead")),
     )

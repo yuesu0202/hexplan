@@ -142,6 +142,27 @@ than crit (Yun Tal + Runaan's, 75k games). When the most played group isn't amon
 names it as "popular but weaker". Lift is observational: players who choose a build differ in more than the
 build.
 
+Enemy team (`matchup.py`, 2026-12-29). The statistics rank items across all games, whatever the enemies. Live
+Client Data lists every player's champion and items, so these rules adjust the advice for this game:
+- Defense: each enemy's damage type comes from its items. Once it holds two finished items, those decide; before
+  that, its usual items in the data count twice and its ability text ("physical/magic damage") counts once.
+  Tanks count half. If 70% of the team's damage is physical, the plan says armor, not magic resist, and drops
+  magic-resist-only items from the next-item options (and the reverse for magic damage). Suggestions: for a
+  damage dealer, items with the resist plus its damage stat (Death's Dance, Zhonya's), and the matching boots;
+  for a tank, its own resist items.
+- Tanks (main class Tank, or mostly health or resist items): against two or more, a damage dealer gets items
+  whose text gives percent penetration or damage based on health.
+- Healing (two or more ability texts that heal, a support that heals, or two or more life-steal items held):
+  against two or more, an item with Grievous Wounds, unless you hold one.
+Candidates are the champion's own usual items first. Otherwise any finished item with its damage stat that
+appears in Mayhem data, since Data Dragon also lists Arena-only items. The champion's damage type comes from its
+held finished items, else from its best-ranked item group, not from all its usual items: popular AP Ashe would
+otherwise make Ashe look like an AP champion.
+
+Item panel in the live helper: ARAM allows buying only at the start and while dead, which the feed shows
+(`gameTime`, `isDead`). The panel is up for the first 60 s, while dead, and 12 s after respawning. An augment
+offer or the after-pick panel takes its place. Nothing reads the shop screen.
+
 Live helper (2026-12-28). Nothing is typed during a game:
 - Cards: screen pixels of the three title boxes, read with RapidOCR (recognition only, about 10 ms per card),
   fuzzy-matched to Mayhem augment names only. Full text detection (about 1 s) runs only until the layout is

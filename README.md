@@ -33,6 +33,20 @@ statistics (Chinese server) for skill order. See DESIGN.md section 3.
    It never takes focus from the game. Drag it to move it; right-click to hide it. Clicking a card hides it.
    The panel follows your client's language: English, Simplified Chinese (NA's 简体中文 = zh_MY, or zh_CN) or
    Traditional Chinese (zh_TW), for its labels, tiers, reasons, augment, champion and item names.
+
+   While you can buy (at the start, while dead and for a few seconds after respawning), an item panel shows
+   instead. It lists the next items for what you hold and the augments you took, and lines for this enemy team:
+
+   ```
+   Ashe · Items
+   · Finish the core (Crit / AS / on-hit): Runaan's Hurricane, then Bloodthirster or Infinity Edge
+   · Enemy tanks (Malphite, Sion, Ornn): Blade of The Ruined King or Lord Dominik's Regards
+   · Enemy damage mostly physical (4 of 5): armor, not magic resist (Death's Dance or Plated Steelcaps)
+   ```
+
+   The enemy lines are rules (armor vs magic resist, penetration or health-based damage against tanks, Grievous
+   Wounds against healing), worked out from the enemies' champions and the items they hold. They are not measured
+   results: public data has no item win rates by enemy team.
 5. Close the console window to stop. `uv run python -m hexplan live --report` lists the games it logged, your
    picks and how often you followed the recommendation.
 

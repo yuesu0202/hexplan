@@ -120,6 +120,10 @@ class Recommender:
         aid = next((a for a, x in self.static.augments.items() if x.get("name") == en), None)
         return self.display_name(aid) if aid else en
 
+    def champion_by_english(self, en: str) -> str:
+        cid = next((c for c, n in self.static.champions.items() if n == en), None)
+        return self.champion_display(cid) if cid else en
+
     def localize(self, text: str) -> str:
         """Item names in the client's language, so the plan matches the shop."""
         names = (self.static.item_names or {}).get(self.locale) if self.locale != "en_us" else None
@@ -148,29 +152,70 @@ class Recommender:
     def _combo_text(self, combo: dict) -> str:
         return i18n.t("combo", self.lang, others=" + ".join(combo["with"]), tag=i18n.combo_tag(combo["types"], self.lang))
 
-    def _plan_lines(self, cid: str, aid: str, items: list[str] | None, feats) -> list[str]:
+    def _plan_lines(self, cid: str, aid: str | None, items: list[str] | None, feats, enemies=None) -> list[str]:
         """recommend.plan for this augment, fitted to its mechanics, without the '- ' bullets and the caveat."""
-        aug = feats.aug.get(aid) if feats else None
+        aug = feats.aug.get(aid) if feats and aid else None
         return [ln[2:] if ln.startswith("- ") else ln
-                for ln in R.plan(cid, aid, self.static, self.data_root, self.model, owned=items, aug=aug)
+                for ln in R.plan(cid, aid or "", self.static, self.data_root, self.model, owned=items, aug=aug,
+                                 enemies=enemies)
                 if not ln.startswith("- Not in public data")]
 
-    def _panel_plan(self, lines: list[str]) -> list[str]:
-        return [self.localize(i18n.plan_line(ln, self.lang, self.augment_by_english)) for ln in i18n.short_plan(lines)]
+    def _panel_line(self, line: str) -> str:
+        return self.localize(i18n.plan_line(line, self.lang, self.augment_by_english, self.champion_by_english))
 
-    def after_pick(self, cid: str | None, aid: str, items: list[str] | None = None) -> dict | None:
+    def _panel_plan(self, lines: list[str], **kw) -> list[str]:
+        return [self._panel_line(ln) for ln in i18n.short_plan(lines, **kw)]
+
+    def _credit(self, cid: str) -> tuple[str, str]:
+        m = re.search(r"https?://\S+?(?=\)|$)", credit(self.static, cid))
+        return "Data: AramMeta", (m.group(0) if m else "https://arammeta.com/")
+
+    def after_pick(self, cid: str | None, aid: str, items: list[str] | None = None, enemies=None) -> dict | None:
         """The short panel shown for a few seconds after a pick: the plan for the augment actually taken, which
         may not be the one recommended."""
         if not cid or not aid:
             return None
         self.prepare(cid)
         feats, _ = self._ctx[cid]
+        lines = self._plan_lines(cid, aid, items, feats, enemies)
         return {"after_pick": True, "lang": self.lang, "champion": self.champion_display(cid),
-                "picked": self.display_name(aid), "panel_plan": self._panel_plan(self._plan_lines(cid, aid, items, feats))}
+                "picked": self.display_name(aid), "panel_plan": self._panel_plan(lines, matchup=True, limit=6)}
+
+    def shop(self, cid: str | None, items: list[str] | None = None, held: list[str] | None = None,
+             enemies=None) -> dict | None:
+        """The panel shown while you can buy (dead, or at the start): the next items for what you hold, the item
+        links of the augments you hold (upgrade / quest items not built yet), and the enemy-team lines."""
+        if not cid:
+            return None
+        self.prepare(cid)
+        feats, _ = self._ctx[cid]
+        held = [h for h in held or [] if h]
+        tags: dict[str, float] = {}
+        for h in held:
+            for t, w in ((feats.aug.get(h) or {}) if feats else {}).items():
+                tags[t] = max(tags.get(t, 0.0), w)
+        links: list[str] = []
+        for h in held:
+            for ln in self._plan_lines(cid, h, items, feats):
+                plain = not ln.startswith(i18n.ITEM_HEADS + i18n.MATCHUP_HEADS + (i18n.WEAKER_HEAD, "Skills:"))
+                built = any(self.static.item_name(i) in ln for i in items or [])
+                plain = plain and "only take it if" not in ln      # advice for choosing; it is taken now
+                if plain and not built and ln not in links:
+                    links.append(ln)
+        base = [ln[2:] if ln.startswith("- ") else ln
+                for ln in R.plan(cid, "", self.static, self.data_root, self.model, owned=items, aug=tags or None,
+                                 enemies=enemies)
+                if not ln.startswith("- Not in public data")]
+        lines = links[:2] + base
+        text, url = self._credit(cid)
+        return {"shop": True, "lang": self.lang, "champion": self.champion_display(cid),
+                "plan": [self.localize(ln) for ln in lines],
+                "panel_plan": self._panel_plan(lines, matchup=True, skills=False, limit=6),
+                "credit_text": text, "credit_url": url}
 
     def recommend(self, cid: str | None, offered: list[str | None], rnd: int | None,
                   items: list[str] | None = None, held: list[str] | None = None,
-                  round_estimated: bool = False) -> dict:
+                  round_estimated: bool = False, enemies=None) -> dict:
         st = self.static
         held = [h for h in held or [] if h]
         cards = []
@@ -218,12 +263,10 @@ class Recommender:
         out["pick"] = out["tie_break"] or out["best"]
         out["reason"] = _reason(out, res, self.lang, self._combo_text)
         if out["pick"]:
-            lines = self._plan_lines(cid, out["pick"], items, feats)
+            lines = self._plan_lines(cid, out["pick"], items, feats, enemies)
             out["plan"] = [self.localize(ln) for ln in lines]
             out["panel_plan"] = self._panel_plan(lines)
-        text = credit(st, cid)
-        m = re.search(r"https?://\S+?(?=\)|$)", text)
-        out["credit_text"], out["credit_url"] = "Data: AramMeta", (m.group(0) if m else "https://arammeta.com/")
+        out["credit_text"], out["credit_url"] = self._credit(cid)
         return out
 
 
