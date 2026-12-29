@@ -52,6 +52,7 @@ S = {
     "best": {EN: "Best for this champion.", HANS: "这名英雄的最佳选择。", HANT: "這名英雄的最佳選擇。"},
     "no_score": {EN: "Couldn't score this offer (see data/live/errors.log).",
                  HANS: "无法评分（见 data/live/errors.log）。", HANT: "無法評分（見 data/live/errors.log）。"},
+    "picked": {EN: "Picked: {name}", HANS: "已选：{name}", HANT: "已選：{name}"},
     "combo": {EN: "combo with {others} ({tag}, curated)", HANS: "与 {others} 组合（{tag}，精选）",
               HANT: "與 {others} 組合（{tag}，精選）"},
 }
@@ -91,6 +92,10 @@ ARCHETYPE = {
 }
 
 PLAN = {
+    "items_aug": {HANS: "配合此海克斯（{g}）：{core}，然后 {opts}", HANT: "配合此海克斯（{g}）：{core}，然後 {opts}"},
+    "next_aug": {HANS: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}",
+                 HANT: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}"},
+    "upgrade_build": {HANS: "这个海克斯会强化{what}：出{item}。", HANT: "這個海克斯會強化{what}：出{item}。"},
     "items": {HANS: "出装（{g}）：{core}，然后 {opts}", HANT: "出裝（{g}）：{core}，然後 {opts}"},
     "next": {HANS: "下一件（{g}，已有 {core}）：{opts}", HANT: "下一件（{g}，已有 {core}）：{opts}"},
     "finish": {HANS: "补完核心（{g}）：{core}", HANT: "補完核心（{g}）：{core}"},
@@ -128,10 +133,23 @@ def archetype(group: str, lg: str) -> str:
     return group.replace(" / ", "/")
 
 
+ITEM_HEADS = ("Items (", "Next item (", "Finish the core (", "Items for this augment (", "Next item for this augment (")
+
+
+def item_note(plan: list[str]) -> str | None:
+    """The line that is specific to this augment, for the small note under its card: an explicit item link
+    (upgrade, quest, Weapon of Destiny) or the build that fits its mechanics; None when the advice is the
+    champion's usual one."""
+    links = [p for p in plan if not p.startswith(ITEM_HEADS + ("Skills:",))]
+    fitted = [p for p in plan if p.startswith(("Items for this augment (", "Next item for this augment ("))]
+    line = (links or fitted or [None])[0]
+    return re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", line) if line else None
+
+
 def short_plan(plan: list[str], limit: int = 4) -> list[str]:
     """Item links first (quest, upgrade, Weapon of Destiny), then the first item group and the skill order, each
     shortened to fit the small window."""
-    item_heads = ("Items (", "Next item (", "Finish the core (")
+    item_heads = ITEM_HEADS
     links = [p for p in plan if not p.startswith(item_heads + ("Skills:",))]
     items = [p for p in plan if p.startswith(item_heads)][:1]
     skills = [p for p in plan if p.startswith("Skills:")]
@@ -149,6 +167,12 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en) -> str:
         return line
     P = lambda key, **kw: PLAN[key][lg].format(**kw)
     ors = lambda s: s.replace(" or ", PLAN["or"][lg])
+    m = re.fullmatch(r"Items for this augment \((.+?)\): (.+?), then (.+)", line)
+    if m:
+        return P("items_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Next item for this augment \((.+?), you have (.+?)\): (.+)", line)
+    if m:
+        return P("next_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
     m = re.fullmatch(r"Items \((.+?)\): (.+?), then (.+)", line)
     if m:
         return P("items", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
@@ -164,10 +188,13 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en) -> str:
     m = re.fullmatch(r"Skills: max (\S+), order (\S+)", line)
     if m:
         return P("skills", max=m[1], seq=m[2])
+    m = re.match(r"This augment upgrades (.+?): build (.+?)(?:, in \d|$)", line)
+    if m:
+        return P("upgrade_build", what=m[1], item=ors(m[2].replace(" (or ", " or ").rstrip(")")))
     m = re.match(r"This augment upgrades (.+?): in ", line)
     if m:
         return P("upgrade", item=m[1])
-    m = re.match(r"This augment upgrades (.+?), which is not among", line)
+    m = re.match(r"This augment upgrades (.+?),? which is not among", line)
     if m:
         return P("upgrade_rare", item=m[1])
     m = re.match(r"Quest requirement: build (.+?)(?: \((?:in |not among).*)?\.$", line)

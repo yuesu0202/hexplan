@@ -257,3 +257,31 @@ def test_feed_and_scoring_errors_do_not_stop_card_reading(tmp_path):
     shown = [m for m in posts if m[0] == "show"]
     assert shown and [c["name"] for c in shown[0][1]["cards"]] == ["Blunt Force", "Mind to Matter", "Leg Day",
                                                                    "Transmute: Gold"]
+
+
+def test_reopened_offer_undoes_the_pick_and_after_pick_panel_times_out(tmp_path):
+    clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
+    shown = []
+    rec.after_pick = lambda cid, aid, items=None: {"after_pick": True, "lang": "en", "champion": "Ahri",
+                                                    "picked": NAMES[aid], "panel_plan": ["Items (AP): x"]}
+    log = GameLog(tmp_path)
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", log,
+                    post=lambda *m: shown.append((m[0], (m[1] if len(m) > 1 else {}).get("after_pick"))),
+                    echo=lambda s: None, feed=Feed(clock), grabber=screen, window_fn=lambda: WIN,
+                    foreground_fn=lambda w: True, mouse=mouse, clock=clock)
+    screen.offer = ("1", "2", "3")
+    _run(loop, clock, 2)
+    mouse.click_card(1, count=3)
+    _run(loop, clock, 2.4)
+    screen.offer = None
+    _run(loop, clock, 6)
+    assert loop.session.held == ["2"] and ("show", True) in shown          # "Picked: Mind to Matter" panel
+    _run(loop, clock, 16)
+    assert shown[-1] == ("hide", None)                                     # gone after AFTER_PICK_S
+    screen.offer = ("1", "2", "3")                                         # the same cards again
+    _run(loop, clock, 18)
+    assert loop.session.held == [] and shown[-1] == ("show", None)
+    kinds = [json.loads(l)["event"] for l in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert kinds.count("reopened") == 1
+    g = games(tmp_path / "log.jsonl")
+    assert g[0]["picks"] == []                                             # the pick was undone in the report too

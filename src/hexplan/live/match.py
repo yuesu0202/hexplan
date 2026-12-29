@@ -20,6 +20,7 @@ SHORT = 6
 SHORT_THRESHOLD = 90.0
 CJK_THRESHOLD = 72.0      # Chinese names are 2-8 characters: one misread character in four is 75
 CJK_SHORT = 3             # three characters or fewer: exact only
+CJK_FRAGMENT = 95.0       # a partial Chinese read must match a piece of the name almost exactly
 MARGIN = 3.0
 _DROP = re.compile(r"[\W_]+")
 _CJK = re.compile("[㐀-鿿豈-﫿]")
@@ -68,13 +69,18 @@ class AugmentMatcher:
         key, score = top[0][0], top[0][1]
         runner_up = top[1][1] if len(top) > 1 else 0.0
         frags = [x for x in self._keys if len(x) > len(k) >= max(3 if is_cjk(x) else 4, 0.6 * len(x))]
+        fragment = False
         if frags:
             fk, fs, _ = process.extractOne(k, frags, scorer=fuzz.partial_ratio)
             if fs > score:
                 runner_up = max(runner_up if fk != key else 0.0, score)
-                key, score = fk, fs
+                key, score, fragment = fk, fs, True
         if is_cjk(key):
             need = 101.0 if len(key) <= CJK_SHORT else CJK_THRESHOLD
+            if fragment:
+                # A clipped Chinese title must be a near-exact piece of the name: boxes straddling two cards read
+                # pieces of both titles ("片坚不"), which share two characters with unrelated names.
+                need = max(need, CJK_FRAGMENT)
         else:
             need = SHORT_THRESHOLD if len(key) <= SHORT else THRESHOLD
         if score < need or score - runner_up < MARGIN:

@@ -42,6 +42,9 @@ def games(log_path: Path) -> list[dict]:
             cur["last_time"] = e.get("game_time") or cur["last_time"]
         elif kind == "pick":
             cur["picks"].append(e)
+        elif kind == "reopened":          # the same cards came back: the last "pick" was only a hidden offer
+            if cur["picks"] and set(cur["picks"][-1].get("offered") or []) >= set(a for a in e.get("offered") or [] if a):
+                cur["picks"].pop()
         elif kind == "game_end":
             cur["result"], cur["ended"] = e.get("result"), True
             cur["last_time"] = e.get("game_time") or cur["last_time"]

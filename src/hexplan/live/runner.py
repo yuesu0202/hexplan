@@ -40,6 +40,7 @@ TITLE_BG_MAX = 45       # title_like(): card background median brightness at mos
 TITLE_TEXT_MIN = 150    # ... and its brightest pixels (text) at least this
 FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() misses a client theme
 RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
+AFTER_PICK_S = 8.0      # how long the "Picked: X" panel with that augment's plan stays up
 
 
 def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatcher) -> list[dict]:
@@ -113,16 +114,26 @@ def _relative(boxes: list[L.Box], origin: L.Box) -> list[L.Box]:
     return [(b[0] - origin[0], b[1] - origin[1], b[2] - origin[0], b[3] - origin[1]) for b in boxes]
 
 
-def read_frame(frame: np.ndarray, layout: L.Layout, reader, matcher) -> tuple[tuple | None, list[dict], int]:
-    """A full window image -> (offer ids or None, reads, card count), trying 3 then 4 cards."""
-    h, w = frame.shape[:2]
-    reads: list[dict] = []
-    for count in (4, 3):
-        reads = read_cards(frame, layout.boxes(w, h, count), reader, matcher)
+def best_reading(readings: list[tuple[list[dict], int]]) -> tuple[tuple | None, list[dict], int]:
+    """Reads of the same frame with 4 and 3 card boxes -> (ids, reads, count) of the one with most cards read.
+    A stat shard title in any reading means the screen is a stat anvil, not an augment offer: boxes of the wrong
+    count cut the shard titles into fragments that can look like augment names."""
+    if any(r["shard"] for reads, _ in readings for r in reads):
+        return None, readings[0][0] if readings else [], 0
+    best = None
+    for reads, n in readings:
         ids = offer_ids(reads)
-        if ids:
-            return ids, reads, count
-    return None, reads, 3
+        if ids and (best is None or sum(a is not None for a in ids) > sum(a is not None for a in best[0])):
+            best = (ids, reads, n)
+    return best or (None, readings[0][0] if readings else [], 0)
+
+
+def read_frame(frame: np.ndarray, layout: L.Layout, reader, matcher) -> tuple[tuple | None, list[dict], int]:
+    """A full window image -> (offer ids or None, reads, card count), from 4 and 3 card boxes."""
+    h, w = frame.shape[:2]
+    readings = [(read_cards(frame, layout.boxes(w, h, n), reader, matcher), n) for n in (4, 3)]
+    ids, reads, n = best_reading(readings)
+    return (ids, reads, n) if ids else (None, reads, 3)
 
 
 class GameLog:
@@ -192,6 +203,8 @@ class LiveLoop:
         self.card: dict | None = None
         self.hidden = True
         self.hidden_at = -1e9
+        self.after_until: float | None = None
+        self.reopen_logged: dict[int, int] = {}
 
     # --- pieces of a tick ---
     def _poll_feed(self, now: float) -> None:
@@ -242,15 +255,20 @@ class LiveLoop:
         force = now - self.last_forced >= FORCE_READ_S
         if force:
             self.last_forced = now
+        readings = []
         for boxes in order:
             rel = _relative(boxes, region)
             if not force and title_like(img, rel) < MIN_KNOWN:
                 continue
             reads = read_cards(img, rel, self.reader, self.matcher)
-            ids = offer_ids(reads)
-            if ids:
-                count = self.last_count = len(boxes)
-                break
+            readings.append((reads, len(boxes)))
+            if offer_ids(reads) and all(r["augment_id"] for r in reads):
+                break                        # every card read: no need to try the other count
+        ids, reads, n = best_reading(readings)
+        if ids:
+            count = self.last_count = n
+        elif readings:
+            reads = readings[0][0]
         self.last_thumb, self.last_read = thumb, (ids, reads, count)
         self._img = img
         return ids, reads, count
@@ -285,6 +303,12 @@ class LiveLoop:
             L.save(self.layout, self.layout_path)
         st = self.state
         offer, changed = self.session.on_offer(ids, now, st.level if st else None)
+        self.after_until = None
+        if offer.reopened > self.reopen_logged.get(id(offer), 0):
+            self.reopen_logged[id(offer)] = offer.reopened
+            self.log.event("reopened", round=offer.round, offered=list(offer.ids),
+                           game_time=round(st.game_time) if st else None)
+            self.echo("Same cards again: the offer was hidden, not picked.")
         if self.mouse is not None:
             self.mouse.active.set()
         if not changed and self.shown == offer.ids:
@@ -320,8 +344,25 @@ class LiveLoop:
         if self.save_frames:
             self.log.frame(self._img, "offer")
 
+    def _show_after_pick(self, win, aid: str, now: float) -> None:
+        st = self.state
+        cid = self.champion or (st.champion_id if st else None)
+        try:
+            card = self.rec.after_pick(cid, aid, st.items if st else [])
+        except Exception:
+            self._error("after_pick")
+            return
+        if not card or not card.get("panel_plan"):
+            return
+        card["cards_right"] = (self.card or {}).get("cards_right")
+        self._show(card, win)
+        self.after_until = now + AFTER_PICK_S
+
     def _on_nothing(self, win, reads, now: float) -> None:
         closed = self.session.on_nothing(now)
+        if self.after_until is not None and now >= self.after_until:
+            self.after_until = None
+            self._hide()
         if closed:
             self._hide()
             self.shown = None
@@ -332,6 +373,8 @@ class LiveLoop:
                            recommended=rec_pick, followed=(closed.picked == rec_pick) if closed.picked else None)
             self.echo("Picked: " + (self.rec.display_name(closed.picked) if closed.picked else
                                     "not seen (no click on a card was detected)"))
+            if closed.picked:
+                self._show_after_pick(win, closed.picked, now)
         if not self.layout.confirmed and now - self.last_detect >= DETECT_S:
             self.last_detect = now
             band = self.layout.band(win.width, win.height)

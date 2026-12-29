@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from .model import Model, score_offers
@@ -31,15 +32,33 @@ def resolve_augment(static: StaticData, query: str, prefer: set[str]) -> str | N
     return sorted(pool, key=int)[0] if pool else None
 
 
-def upgrade_item(static: StaticData, augment_id: str) -> str | None:
-    """'Upgrade Zhonya's' -> Zhonya's Hourglass item id. The only explicit augment -> item link in the names."""
+def upgrade_items(static: StaticData, augment_id: str) -> tuple[str, list[str]]:
+    """'Upgrade X' augments -> (X as named, the completed items it upgrades), most expensive first:
+    'Upgrade Zhonya's' -> Zhonya's Hourglass; 'Upgrade Collector' -> The Collector; a component ('Upgrade Sheen')
+    -> the completed items built from it (Spellblade items); an item effect ('Upgrade Immolate') -> the completed
+    items whose description names it. The explicit augment -> item links in the names."""
     name = (static.augments.get(augment_id) or {}).get("name", "")
     if not name.lower().startswith("upgrade "):
-        return None
-    target = _norm(name[len("upgrade "):])
-    hits = [(it["total"], iid) for iid, it in static.items.items()
-            if _norm(it["name"]).startswith(target) and len(iid) <= 4 and it["total"] >= 2000]
-    return max(hits)[1] if hits else None
+        return "", []
+    label = name[len("upgrade "):]
+    target = _norm(label)
+    base = {iid: it for iid, it in static.items.items() if len(iid) <= 4}       # not the mode-specific copies
+    done = lambda iid: base.get(iid, {}).get("total", 0) >= 2000
+    key = lambda it: _norm(re.sub(r"^the\s+", "", it["name"], flags=re.I))
+    hits = [iid for iid, it in base.items() if key(it).startswith(target) and done(iid)]
+    if not hits:
+        parts = [iid for iid, it in base.items() if key(it).startswith(target)]
+        hits = sorted({i for p in parts for i in base[p].get("into", []) if done(i)})
+    if not hits:
+        word = re.compile(r"\b" + re.escape(label) + r"\b", re.I)
+        hits = [iid for iid, it in base.items() if done(iid) and word.search(it.get("desc", ""))]
+    return label, sorted(hits, key=lambda i: -base[i]["total"])
+
+
+def upgrade_item(static: StaticData, augment_id: str) -> str | None:
+    """The single item an 'Upgrade X' augment upgrades, when there is exactly one kind (see upgrade_items)."""
+    _, hits = upgrade_items(static, augment_id)
+    return hits[0] if hits else None
 
 
 def quest_items(static: StaticData, augment_id: str) -> list[str]:
@@ -66,21 +85,69 @@ def _next_options(rows: list[dict], owned: set[str], k: int = 2) -> list[dict]:
     return sorted(solid or rows, key=lambda o: -lcb(o))[:k]
 
 
-def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[str] | None = None) -> list[str]:
+# Tags that decide a build. Health, sustain, crowd control, haste etc. come with almost every build, so they would
+# move the advice on noise.
+BUILD_TAGS = frozenset({"ap", "ad", "attack_speed", "crit", "on_hit", "pen", "resists", "mana", "dot"})
+AUG_GROUP_MARGIN = 0.15     # a group must fit the augment this much better than the most played one to replace it
+AUG_GROUP_MIN_SHARE = 0.15  # ... and be played at least this share as often
+
+
+def group_profile(static: StaticData, rows: list[dict]) -> dict[str, float]:
+    """Mechanics tags of an item group: its core items plus its next-item options weighted by how often each
+    is taken."""
+    from . import features as F
+
+    items = {i: 1.0 for i in rows[0]["core"].split("+") if i}
+    for o in rows:
+        items[o["option_item"]] = items.get(o["option_item"], 0.0) + float(o["option_pick"] or 0)
+    return F.build_profile(static, items)
+
+
+def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[str, float] | None) -> str | None:
+    """The item group (key) that fits the augment's mechanics clearly better than the champion's most played
+    group, or None. A text-based match (augment description and Riot augment groups vs item stats), not measured
+    augment x item results: public data has none."""
+    from . import features as F
+
+    aug = {t: w for t, w in (aug or {}).items() if t in BUILD_TAGS}
+    if not aug or len(groups) < 2:
+        return None
+    games = {k: float(rs[0]["group_games"] or 0) for k, rs in groups.items()}
+    top = max(games, key=games.get)
+    profiles = {k: group_profile(static, rs) for k, rs in groups.items()}
+    mean = F.centre(profiles)
+    fits = {k: F.fit(aug, p, mean) for k, p in profiles.items() if games[k] >= AUG_GROUP_MIN_SHARE * games[top]}
+    best = max(fits, key=fits.get)
+    return best if best != top and fits[best] - fits[top] >= AUG_GROUP_MARGIN else None
+
+
+def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[str] | None = None,
+               aug: dict[str, float] | None = None) -> list[str]:
     """Item advice from arammeta's item groups (a core pair and the best next items after it). With the items
-    owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it."""
+    owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it.
+    With the augment's mechanics tags (`aug`) and no core committed yet: the group that fits the augment, if one
+    clearly does; with a core held, a next item that shares the augment's tags is moved first."""
+    from . import features as F
+
     name = static.item_name
     pp = lambda o: f"{name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
     ranked = sorted(groups.values(), key=lambda rs: -float(rs[0]["group_games"] or 0))
     have = set(owned or [])
+    build_tags = set(aug or {}) & BUILD_TAGS
+    fits_aug = lambda o: bool(build_tags & set(F.item_profile(static, o["option_item"])))
     if have:
         for rows in ranked:
             core = [i for i in rows[0]["core"].split("+") if i]
             if core and set(core) <= have:
-                nxt = _next_options(rows, have)
+                nxt = _next_options(rows, have, k=3)
                 if nxt:
+                    first = next((o for o in nxt if fits_aug(o)), None)
+                    if first is not None and first is not nxt[0]:
+                        rest = [o for o in nxt if o is not first][:1]
+                        return [f"Next item for this augment ({rows[0]['group_name']}, you have "
+                                f"{' + '.join(name(i) for i in core)}): " + " or ".join(pp(o) for o in [first] + rest)]
                     return [f"Next item ({rows[0]['group_name']}, you have {' + '.join(name(i) for i in core)}): "
-                            + " or ".join(pp(o) for o in nxt)]
+                            + " or ".join(pp(o) for o in nxt[:2])]
         for rows in ranked:
             core = [i for i in rows[0]["core"].split("+") if i]
             missing = [i for i in core if i not in have]
@@ -89,7 +156,14 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
                 return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
                         + (", then " + " or ".join(pp(o) for o in nxt) if nxt else "")]
     lines = []
-    for rows in ranked[:2]:
+    key = augment_group(groups, static, aug)
+    if key:
+        g = groups[key][0]
+        core = " + ".join(name(i) for i in g["core"].split("+") if i)
+        lines.append(f"Items for this augment ({g['group_name']}): {core}, then "
+                     + " or ".join(pp(o) for o in _next_options(groups[key], set())))
+        ranked = [rs for rs in ranked if rs is not groups[key]]
+    for rows in ranked[:2 - len(lines)]:
         g = rows[0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
         lines.append(f"Items ({g['group_name']}): {core}, then "
@@ -97,20 +171,41 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
     return lines
 
 
+@lru_cache(maxsize=64)
+def _rows_cached(path: str, mtime: float, cid: str, field: str) -> tuple[dict, ...]:
+    return tuple(r for r in read_csv(Path(path)) if r.get(field) == cid)
+
+
+def champion_rows(path: Path, cid: str, field: str = "champion_id") -> list[dict]:
+    """The rows of a processed CSV for one champion, cached until the file changes."""
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return []
+    return list(_rows_cached(str(path), mtime, cid, field))
+
+
 def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: Model,
-         owned: list[str] | None = None) -> list[str]:
+         owned: list[str] | None = None, aug: dict[str, float] | None = None) -> list[str]:
+    """aug: the augment's mechanics tags (features.Features.aug), to fit the item advice to it."""
     lines = []
     am = latest_dir(data_root / "processed" / "arammeta")
-    items = [r for r in read_csv(am / "champion_items.csv") if r["champion_id"] == cid] if am else []
-    up = upgrade_item(static, augment_id)
-    if up:
-        row = next((r for r in items if r["kind"] == "item" and r["items"] == up), None)
-        if row:
-            lines.append(f"- This augment upgrades {static.item_name(up)}: in {float(row['pick']) * 100:.0f}% of "
-                         f"this champion's games, lift {float(row['lift']) * 100:+.1f} pp. Build it.")
+    items = champion_rows(am / "champion_items.csv", cid) if am else []
+    label, ups = upgrade_items(static, augment_id)
+    if ups:
+        rows = sorted((r for r in items if r["kind"] == "item" and r["items"] in ups),
+                      key=lambda r: -float(r["pick"] or 0))
+        what = static.item_name(ups[0]) if len(ups) == 1 else label
+        if rows:
+            r = rows[0]
+            alt = f" (or {static.item_name(rows[1]['items'])})" if len(rows) > 1 else ""
+            lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}, in "
+                         f"{float(r['pick']) * 100:.0f}% of this champion's games, lift "
+                         f"{float(r['lift']) * 100:+.1f} pp.")
         else:
-            lines.append(f"- This augment upgrades {static.item_name(up)}, which is not among this champion's "
-                         f"usual items: only take it if you plan to build it.")
+            lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items "
+                         f"({', '.join(static.item_name(i) for i in ups[:3])}): only take it if you plan to "
+                         "build it.")
     for iid in quest_items(static, augment_id):
         row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
         seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
@@ -123,21 +218,20 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
                          f"(lift {(d.get('destiny_lift') or 0) * 100:+.1f} pp).")
     groups: dict[str, list[dict]] = {}
     if am:
-        for r in read_csv(am / "item_groups.csv"):
-            if r["champion_id"] == cid:
-                groups.setdefault(r["group"], []).append(r)
-    lines += ["- " + ln for ln in item_lines(groups, static, owned)]
+        for r in champion_rows(am / "item_groups.csv", cid):
+            groups.setdefault(r["group"], []).append(r)
+    lines += ["- " + ln for ln in item_lines(groups, static, owned, aug)]
     tc = latest_dir(data_root / "processed" / "tencent")
     if tc:
-        orders = [r for r in read_csv(tc / "skill_orders.csv") if r["champion_id"] == cid]
-        seqs = {r["max_order"]: r["sequence"] for r in read_csv(tc / "skill_sequences.csv")
-                if r["champion_id"] == cid and r["rank"] == "1"}
+        orders = champion_rows(tc / "skill_orders.csv", cid)
+        seqs = {r["max_order"]: r["sequence"] for r in champion_rows(tc / "skill_sequences.csv", cid)
+                if r["rank"] == "1"}
         if orders:
             o = max(orders, key=lambda r: float(r["games"] or 0))
             lines.append(f"- Skills: max {o['max_order']} (most played, {float(o['win']) * 100:.1f}% over "
                          f"{o['games']} games, CN server); usual order {seqs.get(o['max_order'], '?')}")
-    lines.append("- Not in public data: how items or skill order change with this specific augment (except the "
-                 "explicit item links above).")
+    lines.append("- Not in public data: measured results of items or skill order with this specific augment (the "
+                 "item links above are explicit; \"for this augment\" is a match of its text with item stats).")
     return lines
 
 
@@ -262,7 +356,8 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
                        f"items: {short(pick)}")
         out.append("")
         out.append("Plan with " + short(res["best"]) + ":")
-        out += plan(cid, res["best"], static, data_root, model, owned=list(item_ids))
+        out += plan(cid, res["best"], static, data_root, model, owned=list(item_ids),
+                    aug=feats.aug.get(res["best"]) if feats else None)
     sh = model.shrink
     k_round = "inf (rounds add nothing)" if sh.k_round == float("inf") else f"{sh.k_round:.0f}"
     shrink = (f"K = {model.k_prior:.0f} games toward the {model.prior_source}" if model.k_prior

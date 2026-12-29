@@ -350,3 +350,80 @@ def test_reason_in_chinese_and_trap_combos_are_not_a_reason():
     assert _reason(out, res, i18n.HANS, text) == "这名英雄的最佳选择，与 练腿日 组合（神级，精选）。"
     out.update(tie_break="2", pick="2")
     assert _reason(out, {"advice": "", "ties": ["2"]}, i18n.HANS, text) == "与钝击很接近；化虚为实更适合这名英雄和当前出装。"
+
+
+def test_same_cards_after_close_is_a_reopen_not_a_pick():
+    s = Session()
+    s.on_feed(5.0)
+    s.on_offer(("1", "2", "3"), 10.0, level=7)
+    s.on_click(1)
+    closed = s.on_nothing(13.0)
+    assert closed.picked == "2" and s.held == ["2"]
+    o, changed = s.on_offer(("1", "2", "3"), 40.0)              # back after dying: same cards
+    assert o is closed and changed and o.reopened == 1 and o.picked is None and s.held == []
+    assert o.round == 1                                          # still the same round
+    s.on_click(0)
+    s.on_nothing(44.0)
+    assert s.held == ["1"]
+    o, _ = s.on_offer(("4", "5", "6"), 300.0)                    # a new round
+    assert o.round == 2 and o.reopened == 0
+
+
+def test_stat_anvil_is_not_an_offer_and_clipped_chinese_titles_need_a_near_exact_match():
+    from hexplan.live.runner import best_reading
+
+    m = AugmentMatcher({"3265": ["Fortified", "坚不可破"], "1048": ["Jeweled Gauntlet", "宝石手套"]})
+    assert m.match("片坚不")[0] is None                          # pieces of two titles
+    assert m.match("宝石手")[0] == "1048"                        # a clipped title
+    r = lambda text, aid, shard=False: {"text": text, "augment_id": aid, "shard": shard, "conf": 1.0}
+    four = [r("生", None), r("片魔法", "9"), r("片坚不", "3265"), r("片", None)]
+    three = [r("物理防御碎片", None, True), r("魔法穿透碎片", None, True), r("坚不可摧碎片", None, True)]
+    assert best_reading([(four, 4), (three, 3)])[0] is None
+    good3 = [r("a", "1"), r("b", "2"), r("c", "3")]
+    part4 = [r("x", None), r("a", "1"), r("b", "2"), r("y", None)]
+    assert best_reading([(part4, 4), (good3, 3)])[0] == ("1", "2", "3")
+
+
+def test_upgrade_links_cover_components_and_item_effects():
+    from hexplan.recommend import upgrade_items
+
+    items = {"3057": {"name": "Sheen", "total": 700, "into": ["3078", "3100"], "desc": ""},
+             "3078": {"name": "Trinity Force", "total": 3333, "into": [], "desc": "Spellblade"},
+             "3100": {"name": "Lich Bane", "total": 3100, "into": [], "desc": "Spellblade"},
+             "6676": {"name": "The Collector", "total": 3000, "into": [], "desc": ""},
+             "3068": {"name": "Sunfire Aegis", "total": 2700, "into": [], "desc": "Immolate After taking damage"},
+             "223068": {"name": "Sunfire Aegis", "total": 2700, "into": [], "desc": "Immolate"}}
+    st = StaticData(items=items, augments={"a": {"name": "Upgrade Sheen"}, "b": {"name": "Upgrade Collector"},
+                                           "c": {"name": "Upgrade Immolate"}, "d": {"name": "Blunt Force"}})
+    assert upgrade_items(st, "a") == ("Sheen", ["3078", "3100"])
+    assert upgrade_items(st, "b") == ("Collector", ["6676"])
+    assert upgrade_items(st, "c") == ("Immolate", ["3068"])       # not the mode copy 223068
+    assert upgrade_items(st, "d") == ("", [])
+
+
+def test_item_advice_fits_the_augment():
+    from hexplan.live import i18n
+    from hexplan.recommend import item_lines
+
+    items = {"1": {"name": "Luden", "tags": ["SpellDamage"]}, "2": {"name": "Shadowflame", "tags": ["SpellDamage"]},
+             "3": {"name": "Deathcap", "tags": ["SpellDamage"]},
+             "4": {"name": "Runaan", "tags": ["AttackSpeed", "CriticalStrike"]},
+             "5": {"name": "Kraken", "tags": ["AttackSpeed", "OnHit"]},
+             "6": {"name": "Infinity Edge", "tags": ["CriticalStrike", "Damage"]}}
+    st = StaticData(items=items)
+    row = lambda g, name, core, games, opt, pick, lcb: {"group": g, "group_name": name, "core": core,
+                                                       "group_games": games, "option_item": opt, "option_games": 5000,
+                                                       "option_pick": pick, "option_lcb": lcb, "option_lift": 0.01}
+    groups = {"ap": [row("ap", "AP burst", "1+2", 9000, "3", 0.5, 0.02)],
+              "crit": [row("crit", "Crit", "4+5", 4000, "6", 0.5, 0.02)]}
+    assert item_lines(groups, st)[0].startswith("Items (AP burst)")
+    crit = {"crit": 1.0, "attack_speed": 1.0, "health": 1.0}
+    assert item_lines(groups, st, aug=crit)[0] == "Items for this augment (Crit): Runaan + Kraken, then Infinity Edge (+1.0)"
+    assert item_lines(groups, st, aug={"health": 1.0, "sustain": 1.0})[0].startswith("Items (AP burst)")
+    assert i18n.item_note(["Items for this augment (Crit): Runaan + Kraken, then Infinity Edge (+1.0)",
+                           "Skills: max Q>W>E"]) == "Items for this augment (Crit): Runaan + Kraken, then Infinity Edge"
+    assert i18n.item_note(["Items (AP burst): Luden + Shadowflame, then Deathcap", "Skills: x"]) is None
+    assert i18n.plan_line("Items for this augment (Crit): Runaan + Kraken, then Infinity Edge", i18n.HANS) == \
+        "配合此海克斯（暴击）：Runaan + Kraken，然后 Infinity Edge"
+    assert i18n.plan_line("This augment upgrades Sheen: build Lich Bane (or Trinity Force), in 2% of this "
+                          "champion's games, lift +2.5 pp.", i18n.HANS) == "这个海克斯会强化Sheen：出Lich Bane 或 Trinity Force。"

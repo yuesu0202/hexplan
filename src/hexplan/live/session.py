@@ -40,6 +40,7 @@ class Offer:
     estimated: bool = False          # round estimated from the level (hexplan joined mid-game)
     clicked: int | None = None       # index of the card last clicked while this offer was up
     picked: str | None = None
+    reopened: int = 0                # times the same cards came back after the offer closed
 
 
 @dataclass
@@ -89,10 +90,32 @@ class Session:
                     cur.ids = tuple(a if a is not None else b for a, b in zip(ids, cur.ids))
                 cur.last_seen = now
                 return cur, bool(changed)
+        prev = self.offers[-1] if self.offers else None
+        if prev is not None and cur is None and self._same_cards(prev, ids):
+            # The same cards again after the offer closed: it was hidden (death, leaving base), not picked.
+            if prev.picked is not None:
+                if prev.picked in self.held:
+                    self.held.reverse()
+                    self.held.remove(prev.picked)
+                    self.held.reverse()
+                prev.picked = None
+            elif self.unknown_picks:
+                self.unknown_picks -= 1
+            prev.clicked, prev.last_seen = None, now
+            prev.reopened += 1
+            self.current = prev
+            return prev, True
         rnd, est = self._next_round(level)
         self.current = Offer(ids, rnd, now, now, estimated=est)
         self.offers.append(self.current)
         return self.current, True
+
+    @staticmethod
+    def _same_cards(prev: Offer, ids: tuple) -> bool:
+        """All known cards of the new offer were in the previous one, and at least two are known (a new round's
+        cards are random, so this doesn't happen by chance)."""
+        known = [a for a in ids if a]
+        return len(ids) == len(prev.ids) and len(known) >= 2 and set(known) <= set(a for a in prev.ids if a)
 
     def on_click(self, index: int | None) -> None:
         if self.current is not None and index is not None and index < len(self.current.ids):

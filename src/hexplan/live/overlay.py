@@ -177,6 +177,15 @@ class Overlay:
         x, width = self._placement(card, win)
         wrap = width - 24
         lg = card.get("lang", i18n.EN)
+        if card.get("after_pick"):                    # a few seconds after a pick: the plan for what was taken
+            self._label(card["champion"], fg=DIM, size=9)
+            self._label(i18n.t("picked", lg, name=card["picked"]), fg=VERDICT_COLOR["best"], bold=True, size=12,
+                        wrap=wrap)
+            for line in card.get("panel_plan", []):
+                self._label("· " + line, size=9, wrap=wrap)
+            self._label(i18n.t("foot", lg), fg=DIM, size=8, wrap=wrap)
+            self._finish(x, win, width)
+            return
         if card.get("round"):
             rnd = i18n.t("round", lg, n=card["round"]) + (i18n.t("round_est", lg) if card.get("round_estimated") else "")
         else:
@@ -200,6 +209,8 @@ class Overlay:
             self._label(f"{pos}  {c['name']}  ·  {value}", fg=fg, bold=chosen, wrap=wrap)
             for h in c.get("hints", [])[:1]:
                 self._label("     " + h, fg=DIM, size=8, wrap=wrap)
+            if c.get("item_note") and not chosen:      # the pick's items are in the plan below
+                self._label("    → " + c["item_note"], fg=DIM, size=8, wrap=wrap)
         if card.get("reason"):
             self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
         for line in card.get("panel_plan") or short_plan(card.get("plan", [])):
@@ -211,6 +222,9 @@ class Overlay:
             link.bind("<ButtonPress-1>", lambda e: webbrowser.open(url))
         foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
         self._label(foot, fg=DIM, size=8, wrap=wrap)
+        self._finish(x, win, width)
+
+    def _finish(self, x: int, win, width: int) -> None:
         self.root.update_idletasks()
         if self._moved:
             x, y = self._moved

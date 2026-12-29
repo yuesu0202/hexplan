@@ -148,6 +148,26 @@ class Recommender:
     def _combo_text(self, combo: dict) -> str:
         return i18n.t("combo", self.lang, others=" + ".join(combo["with"]), tag=i18n.combo_tag(combo["types"], self.lang))
 
+    def _plan_lines(self, cid: str, aid: str, items: list[str] | None, feats) -> list[str]:
+        """recommend.plan for this augment, fitted to its mechanics, without the '- ' bullets and the caveat."""
+        aug = feats.aug.get(aid) if feats else None
+        return [ln[2:] if ln.startswith("- ") else ln
+                for ln in R.plan(cid, aid, self.static, self.data_root, self.model, owned=items, aug=aug)
+                if not ln.startswith("- Not in public data")]
+
+    def _panel_plan(self, lines: list[str]) -> list[str]:
+        return [self.localize(i18n.plan_line(ln, self.lang, self.augment_by_english)) for ln in i18n.short_plan(lines)]
+
+    def after_pick(self, cid: str | None, aid: str, items: list[str] | None = None) -> dict | None:
+        """The short panel shown for a few seconds after a pick: the plan for the augment actually taken, which
+        may not be the one recommended."""
+        if not cid or not aid:
+            return None
+        self.prepare(cid)
+        feats, _ = self._ctx[cid]
+        return {"after_pick": True, "lang": self.lang, "champion": self.champion_display(cid),
+                "picked": self.display_name(aid), "panel_plan": self._panel_plan(self._plan_lines(cid, aid, items, feats))}
+
     def recommend(self, cid: str | None, offered: list[str | None], rnd: int | None,
                   items: list[str] | None = None, held: list[str] | None = None,
                   round_estimated: bool = False) -> dict:
@@ -179,6 +199,10 @@ class Recommender:
             if c["augment_id"] and held:
                 c["combos"] = self._held_combos(cid, c["augment_id"], held)
                 c["hints"] = [self._combo_text(x) for x in c["combos"]]
+            if c["augment_id"]:
+                note = i18n.item_note(self._plan_lines(cid, c["augment_id"], items, feats))
+                if note:
+                    c["item_note"] = self.localize(i18n.plan_line(note, self.lang, self.augment_by_english))
         out["best"] = res["best"]
         advice = res["advice"]
         for a in known:
@@ -194,12 +218,9 @@ class Recommender:
         out["pick"] = out["tie_break"] or out["best"]
         out["reason"] = _reason(out, res, self.lang, self._combo_text)
         if out["pick"]:
-            lines = [ln[2:] if ln.startswith("- ") else ln
-                     for ln in R.plan(cid, out["pick"], st, self.data_root, self.model, owned=items)
-                     if not ln.startswith("- Not in public data")]
+            lines = self._plan_lines(cid, out["pick"], items, feats)
             out["plan"] = [self.localize(ln) for ln in lines]
-            out["panel_plan"] = [self.localize(i18n.plan_line(ln, self.lang, self.augment_by_english))
-                                 for ln in i18n.short_plan(lines)]
+            out["panel_plan"] = self._panel_plan(lines)
         text = credit(st, cid)
         m = re.search(r"https?://\S+?(?=\)|$)", text)
         out["credit_text"], out["credit_url"] = "Data: AramMeta", (m.group(0) if m else "https://arammeta.com/")
