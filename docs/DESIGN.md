@@ -134,6 +134,14 @@ Steel Your Heart). With `--items`, held items fill the build and the empty slots
 items. The resulting adjustment assumes the across-champion item link also holds within a game, and is labelled
 that way.
 
+Item groups (arammeta's core pairs) are shown best first: groups with at least 15% of the most played group's
+games, ordered by lift, then the rest. They used to be ordered by games, and that is wrong for 35 of 162
+champions in 16.24, where the most played build wins at least 2 points less than another common one. Ashe was
+the case seen in a real game: the AP build (Malignance + Imperial Mandate, 292k games) wins about 6.6 points less
+than crit (Yun Tal + Runaan's, 75k games). When the most played group isn't among the builds shown, the plan
+names it as "popular but weaker". Lift is observational: players who choose a build differ in more than the
+build.
+
 Live helper (2026-12-28). Nothing is typed during a game:
 - Cards: screen pixels of the three title boxes, read with RapidOCR (recognition only, about 10 ms per card),
   fuzzy-matched to Mayhem augment names only. Full text detection (about 1 s) runs only until the layout is

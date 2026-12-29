@@ -88,8 +88,28 @@ def _next_options(rows: list[dict], owned: set[str], k: int = 2) -> list[dict]:
 # Tags that decide a build. Health, sustain, crowd control, haste etc. come with almost every build, so they would
 # move the advice on noise.
 BUILD_TAGS = frozenset({"ap", "ad", "attack_speed", "crit", "on_hit", "pen", "resists", "mana", "dot"})
-AUG_GROUP_MARGIN = 0.15     # a group must fit the augment this much better than the most played one to replace it
-AUG_GROUP_MIN_SHARE = 0.15  # ... and be played at least this share as often
+AUG_GROUP_MARGIN = 0.15     # a group must fit the augment this much better than the default one to replace it
+AUG_GROUP_MIN_SHARE = 0.15  # ... and be played at least this share as often as the most played one
+POPULAR_GAP = 0.02          # warn about the most played group when it wins this much less than the one shown first
+
+
+def _f(x, default: float = 0.0) -> float:
+    return float(x) if x not in ("", None) else default
+
+
+def ranked_groups(groups: dict[str, list[dict]]) -> list[list[dict]]:
+    """Item groups best first: the well-played ones (at least AUG_GROUP_MIN_SHARE of the most played group's
+    games) by lift, then the rest by games. Not by games alone: a champion's most played build is sometimes
+    clearly worse (Ashe's AP build wins about 6.6 points less than crit Ashe in 16.24)."""
+    rs = list(groups.values())
+    if not rs:
+        return []
+    games = lambda r: _f(r[0]["group_games"])
+    most = max(games(r) for r in rs)
+    solid = [r for r in rs if games(r) >= AUG_GROUP_MIN_SHARE * most]
+    rest = [r for r in rs if r not in solid]
+    return (sorted(solid, key=lambda r: (-_f(r[0].get("group_lift")), -games(r)))
+            + sorted(rest, key=lambda r: -games(r)))
 
 
 def group_profile(static: StaticData, rows: list[dict]) -> dict[str, float]:
@@ -113,7 +133,8 @@ def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[s
     if not aug or len(groups) < 2:
         return None
     games = {k: float(rs[0]["group_games"] or 0) for k, rs in groups.items()}
-    top = max(games, key=games.get)
+    first = ranked_groups(groups)[0]
+    top = next(k for k, rs in groups.items() if rs is first)
     profiles = {k: group_profile(static, rs) for k, rs in groups.items()}
     mean = F.centre(profiles)
     fits = {k: F.fit(aug, p, mean) for k, p in profiles.items() if games[k] >= AUG_GROUP_MIN_SHARE * games[top]}
@@ -131,7 +152,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
 
     name = static.item_name
     pp = lambda o: f"{name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
-    ranked = sorted(groups.values(), key=lambda rs: -float(rs[0]["group_games"] or 0))
+    ranked = ranked_groups(groups)
     have = set(owned or [])
     build_tags = set(aug or {}) & BUILD_TAGS
     fits_aug = lambda o: bool(build_tags & set(F.item_profile(static, o["option_item"])))
@@ -163,11 +184,20 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         lines.append(f"Items for this augment ({g['group_name']}): {core}, then "
                      + " or ".join(pp(o) for o in _next_options(groups[key], set())))
         ranked = [rs for rs in ranked if rs is not groups[key]]
-    for rows in ranked[:2 - len(lines)]:
+    shown = ranked[:2 - len(lines)]
+    for rows in shown:
         g = rows[0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
         lines.append(f"Items ({g['group_name']}): {core}, then "
                      + " or ".join(pp(o) for o in _next_options(rows, set())))
+    popular = max(groups.values(), key=lambda rs: _f(rs[0]["group_games"])) if groups else None
+    if shown and popular is not None and popular not in shown and (key is None or popular is not groups[key]):
+        gap = _f(shown[0][0].get("group_lift")) - _f(popular[0].get("group_lift"))
+        if gap >= POPULAR_GAP:
+            g = popular[0]
+            core = " + ".join(name(i) for i in g["core"].split("+") if i)
+            lines.append(f"Popular but weaker ({g['group_name']}): {core}, wins {gap * 100:.1f} pp less than "
+                         f"the first build")
     return lines
 
 

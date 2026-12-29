@@ -222,3 +222,33 @@ def test_item_lines_follow_what_you_own():
     assert item_lines(groups, st, ["1", "2", "3"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap (+0.6)"]
     assert item_lines(groups, st, ["5"]) == ["Finish the core (AP): Shadowflame, then Deathcap (-0.1) or Stormsurge (-0.4)"]
     assert len(item_lines(groups, st, ["99"])) == 2                       # nothing relevant owned: the usual groups
+
+
+def test_item_groups_rank_by_lift_and_flag_a_weaker_popular_build():
+    """Ashe in 16.24: the most played build (AP) wins about 6.6 points less than crit, so crit comes first and the
+    AP build is named as popular but weaker."""
+    from hexplan.live import i18n
+    from hexplan.recommend import item_lines, ranked_groups
+    from hexplan.static import StaticData
+
+    st = StaticData(items={i: {"name": n} for i, n in
+                           {"1": "Malignance", "2": "Mandate", "3": "Deathcap", "4": "Yun Tal", "5": "Runaan",
+                            "6": "Bloodthirster", "7": "Rare"}.items()})
+    row = lambda name, core, games, lift, opt: {"group_name": name, "core": core, "group_games": games,
+                                                "group_lift": lift, "option_item": opt, "option_games": 5000,
+                                                "option_lcb": 0.01, "option_lift": 0.02}
+    groups = {"ap": [row("AP", "1+2", 290000, -0.019, "3")], "crit": [row("Crit", "4+5", 75000, 0.047, "6")],
+              "odd": [row("Odd", "7+3", 9000, 0.09, "6")]}           # too rarely played to come first
+    assert [g[0]["group_name"] for g in ranked_groups(groups)] == ["Crit", "AP", "Odd"]
+    lines = item_lines(groups, st)
+    assert lines[0] == "Items (Crit): Yun Tal + Runaan, then Bloodthirster (+2.0)"
+    assert lines[1].startswith("Items (AP)")                         # shown as the second build: no warning
+    groups["mid"] = [row("Mid", "4+6", 60000, 0.03, "3")]
+    lines = item_lines(groups, st)
+    assert lines[-1] == "Popular but weaker (AP): Malignance + Mandate, wins 6.6 pp less than the first build"
+    assert i18n.item_note(lines) is None                              # not an augment-specific note
+    assert i18n.short_plan(lines)[-1] == "Popular but weaker (AP): Malignance + Mandate"
+    assert i18n.plan_line("Popular but weaker (AP): Malignance + Mandate", i18n.HANS) == \
+        "热门但胜率较低（AP）：Malignance + Mandate，不建议"
+    groups["ap"][0]["group_lift"] = 0.04                              # close to the best: no warning
+    assert not any(ln.startswith("Popular") for ln in item_lines(groups, st))

@@ -106,6 +106,7 @@ PLAN = {
                      HANT: "這個海克斯會強化{item}，但它不是這名英雄的常用裝備：打算出它才選。"},
     "quest": {HANS: "任务要求：出{item}。", HANT: "任務要求：出{item}。"},
     "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
+    "weaker": {HANS: "热门但胜率较低（{g}）：{core}，不建议", HANT: "熱門但勝率較低（{g}）：{core}，不建議"},
     "or": {HANS: " 或 ", HANT: " 或 "},
 }
 
@@ -134,26 +135,28 @@ def archetype(group: str, lg: str) -> str:
 
 
 ITEM_HEADS = ("Items (", "Next item (", "Finish the core (", "Items for this augment (", "Next item for this augment (")
+WEAKER_HEAD = "Popular but weaker ("       # the champion's most played build, when it wins clearly less
 
 
 def item_note(plan: list[str]) -> str | None:
     """The line that is specific to this augment, for the small note under its card: an explicit item link
     (upgrade, quest, Weapon of Destiny) or the build that fits its mechanics; None when the advice is the
     champion's usual one."""
-    links = [p for p in plan if not p.startswith(ITEM_HEADS + ("Skills:",))]
+    links = [p for p in plan if not p.startswith(ITEM_HEADS + (WEAKER_HEAD, "Skills:"))]
     fitted = [p for p in plan if p.startswith(("Items for this augment (", "Next item for this augment ("))]
     line = (links or fitted or [None])[0]
     return re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", line) if line else None
 
 
-def short_plan(plan: list[str], limit: int = 4) -> list[str]:
-    """Item links first (quest, upgrade, Weapon of Destiny), then the first item group and the skill order, each
-    shortened to fit the small window."""
+def short_plan(plan: list[str], limit: int = 5) -> list[str]:
+    """Item links first (quest, upgrade, Weapon of Destiny), then the first item group, the popular build to
+    avoid (if any) and the skill order, each shortened to fit the small window."""
     item_heads = ITEM_HEADS
-    links = [p for p in plan if not p.startswith(item_heads + ("Skills:",))]
+    links = [p for p in plan if not p.startswith(item_heads + (WEAKER_HEAD, "Skills:"))]
     items = [p for p in plan if p.startswith(item_heads)][:1]
+    weaker = [p.split(", wins ")[0] for p in plan if p.startswith(WEAKER_HEAD)][:1]
     skills = [p for p in plan if p.startswith("Skills:")]
-    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items]
+    out = links + [re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", p) for p in items] + weaker
     for p in skills:
         m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
         out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
@@ -185,6 +188,9 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en) -> str:
     m = re.fullmatch(r"Finish the core \((.+?)\): (.+)", line)
     if m:
         return P("finish", g=archetype(m[1], lg), core=m[2])
+    m = re.fullmatch(r"Popular but weaker \((.+?)\): (.+?)(?:, wins .*)?", line)
+    if m:
+        return P("weaker", g=archetype(m[1], lg), core=m[2])
     m = re.fullmatch(r"Skills: max (\S+), order (\S+)", line)
     if m:
         return P("skills", max=m[1], seq=m[2])
