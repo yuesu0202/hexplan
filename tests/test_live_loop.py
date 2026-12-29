@@ -21,7 +21,7 @@ from hexplan.static import StaticData
 
 NAMES = {"1": "Blunt Force", "2": "Mind to Matter", "3": "Leg Day", "4": "Transmute: Gold", "5": "Eureka",
          "6": "Mystic Punch", "7": "Infinite Recursion", "8": "Typhoon", "9": "Witchcap"}
-LEVEL = {a: 10 * (i + 1) for i, a in enumerate(NAMES)}           # gray level that encodes each title
+LEVEL = {a: 4 * (i + 1) for i, a in enumerate(NAMES)}            # dark background level that encodes each title
 W, H = 1920, 1080
 WIN = Window(1, 0, 0, W, H)
 STATIC = StaticData(champions={"103": "Ahri"}, champion_info={"103": {"ddragon_id": "Ahri"}},
@@ -47,18 +47,40 @@ class Screen:
         if self.offer:
             for (x0, y0, x1, y1), aid in zip(L.DEFAULT.boxes(win.width, win.height, len(self.offer)), self.offer):
                 frame[y0:y1, x0:x1] = LEVEL[aid]
+                mid = (y0 + y1) // 2
+                frame[mid - 2:mid + 2, x0 + 20:x1 - 20] = 255         # bright "text"
+        else:
+            frame[:] = 90                                             # gameplay: mid-grey scene
         x0, y0, x1, y1 = region
         return frame[y0:y1, x0:x1]
 
 
 class GrayReader:
+    def __init__(self):
+        self.calls = 0
+
     def read_line(self, img):
-        level = int(round(float(img.mean())))
+        self.calls += 1
+        level = int(np.median(img))
         name = next((NAMES[a] for a, lv in LEVEL.items() if lv == level), "")
         return name, 1.0 if name else 0.0
 
     def detect(self, img):
         return []
+
+
+def test_title_check_skips_ocr_on_gameplay_frames(tmp_path):
+    clock, screen = Clock(), Screen()
+    reader = GrayReader()
+    loop = LiveLoop(Rec(), AugmentMatcher(NAMES), reader, L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    echo=lambda s: None, feed=Feed(clock), grabber=screen, window_fn=lambda: WIN,
+                    foreground_fn=lambda w: True, clock=clock)
+    for i in range(30):                                      # ~10 s of changing gameplay
+        screen.grab = (lambda lv: (lambda win, region: np.full((region[3] - region[1], region[2] - region[0], 3),
+                                                               lv, np.uint8)))(60 + i)
+        loop.tick()
+        clock.t = round(clock.t + 0.35, 2)
+    assert reader.calls <= 4 * 7                             # only the forced reads, about every 3 s
 
 
 class Feed:

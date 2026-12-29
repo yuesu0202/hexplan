@@ -35,6 +35,9 @@ SAME_ROW_H = 0.03       # title texts within this share of the window height are
 MAX_FRAMES = 40         # --save-frames keeps at most this many images per run
 MIN_KNOWN = 2           # titles that must match an augment to count as an offer
 STALE_DAYS = 10
+TITLE_BG_MAX = 45       # title_like(): card background median brightness at most this
+TITLE_TEXT_MIN = 150    # ... and its brightest pixels (text) at least this
+FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() misses a client theme
 RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
 
 
@@ -47,6 +50,23 @@ def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatc
         reads.append({"text": text, "conf": round(conf, 3), "augment_id": aid, "similarity": round(sim, 1),
                       "shard": is_stat_shard(text)})
     return reads
+
+
+def title_like(img: np.ndarray, boxes: list[L.Box]) -> int:
+    """How many boxes look like an augment title: a dark card background with bright text. Measured on a real
+    game (2560x1440): offer title boxes have median brightness 12-37 with text near 230; gameplay boxes almost
+    never have both. A cheap check that saves running OCR on every changing gameplay frame."""
+    import cv2
+
+    n = 0
+    for (x0, y0, x1, y1) in boxes:
+        crop = img[y0:y1, x0:x1]
+        if crop.size == 0:
+            continue
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        if np.median(gray) <= TITLE_BG_MAX and np.percentile(gray, 99.5) >= TITLE_TEXT_MIN:
+            n += 1
+    return n
 
 
 def offer_ids(reads: list[dict]) -> tuple[str | None, ...] | None:
@@ -160,7 +180,7 @@ class LiveLoop:
         self.window_fn, self.foreground_fn = window_fn, foreground_fn
         self.session = Session()
         self.state = None
-        self.last_feed = self.last_detect = self.last_saved = -1e9
+        self.last_feed = self.last_detect = self.last_saved = self.last_forced = -1e9
         self.saved = 0
         self.ended = False
         self.started = False
@@ -216,8 +236,15 @@ class LiveLoop:
             return self.last_read
         ids, reads, count = None, [], self.last_count
         order = (boxes4, boxes3) if self.last_count == 4 else (boxes3, boxes4)
+        now = self.clock()
+        force = now - self.last_forced >= FORCE_READ_S
+        if force:
+            self.last_forced = now
         for boxes in order:
-            reads = read_cards(img, _relative(boxes, region), self.reader, self.matcher)
+            rel = _relative(boxes, region)
+            if not force and title_like(img, rel) < MIN_KNOWN:
+                continue
+            reads = read_cards(img, rel, self.reader, self.matcher)
             ids = offer_ids(reads)
             if ids:
                 count = self.last_count = len(boxes)
