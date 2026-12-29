@@ -1,0 +1,213 @@
+"""A whole simulated game through LiveLoop: feed, screen, clicks and clock are fakes. Checks that offers are shown,
+a reroll keeps the round, a click + close records the pick, held augments carry into the next offer, the panel
+hides and comes back, and the log tells the story."""
+
+import json
+import threading
+from collections import deque
+
+import numpy as np
+import pytest
+
+pytest.importorskip("rapidfuzz")
+pytest.importorskip("cv2")
+
+from hexplan.live import layout as L
+from hexplan.live.capture import Window
+from hexplan.live.match import AugmentMatcher
+from hexplan.live.report import games, report
+from hexplan.live.runner import GameLog, LiveLoop
+from hexplan.static import StaticData
+
+NAMES = {"1": "Blunt Force", "2": "Mind to Matter", "3": "Leg Day", "4": "Transmute: Gold", "5": "Eureka",
+         "6": "Mystic Punch", "7": "Infinite Recursion", "8": "Typhoon", "9": "Witchcap"}
+LEVEL = {a: 10 * (i + 1) for i, a in enumerate(NAMES)}           # gray level that encodes each title
+W, H = 1920, 1080
+WIN = Window(1, 0, 0, W, H)
+STATIC = StaticData(champions={"103": "Ahri"}, champion_info={"103": {"ddragon_id": "Ahri"}},
+                    champion_names={"zh_my": {"103": "阿狸"}})
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class Screen:
+    """Paints the current offer's title boxes with gray levels; GrayReader turns them back into names."""
+
+    def __init__(self):
+        self.offer: tuple | None = None
+
+    def grab(self, win, region):
+        frame = np.zeros((win.height, win.width, 3), np.uint8)
+        if self.offer:
+            for (x0, y0, x1, y1), aid in zip(L.DEFAULT.boxes(win.width, win.height, len(self.offer)), self.offer):
+                frame[y0:y1, x0:x1] = LEVEL[aid]
+        x0, y0, x1, y1 = region
+        return frame[y0:y1, x0:x1]
+
+
+class GrayReader:
+    def read_line(self, img):
+        level = int(round(float(img.mean())))
+        name = next((NAMES[a] for a, lv in LEVEL.items() if lv == level), "")
+        return name, 1.0 if name else 0.0
+
+    def detect(self, img):
+        return []
+
+
+class Feed:
+    def __init__(self, clock):
+        self.clock, self.level, self.result = clock, 3, None
+
+    def fetch(self):
+        events = [{"EventName": "GameStart"}] + ([{"EventName": "GameEnd", "Result": self.result}]
+                                                  if self.result else [])
+        return {"activePlayer": {"riotId": "Me#1", "level": self.level, "abilities": {}},
+                "allPlayers": [{"riotId": "Me#1", "championName": "阿狸",
+                                "rawChampionName": "game_character_displayname_Ahri", "team": "ORDER",
+                                "items": []}],
+                "events": {"Events": events}, "gameData": {"gameMode": "KIWI", "gameTime": 20 + self.clock.t}}
+
+
+class Mouse:
+    def __init__(self):
+        self.clicks = deque()
+        self.active = threading.Event()
+
+    def click_card(self, index, count=4):
+        x0, y0, x1, y1 = L.DEFAULT.boxes(W, H, count)[index]
+        self.clicks.append((0.0, (x0 + x1) // 2, int(0.55 * H)))
+
+    def take(self):
+        out = list(self.clicks)
+        self.clicks.clear()
+        return out
+
+
+class Rec:
+    """Stands in for Recommender: picks the lowest id, names in English."""
+
+    def __init__(self):
+        self.static, self.locale, self.calls = STATIC, "en_us", []
+
+    def locale_from_champion(self, cid, name):
+        self.locale = "zh_my" if name == "阿狸" else "en_us"
+        return self.locale
+
+    def champion_display(self, cid):
+        return "阿狸" if self.locale == "zh_my" else "Ahri"
+
+    def prepare(self, cid):
+        pass
+
+    def display_name(self, aid):
+        return NAMES.get(aid, "?")
+
+    def detect_locale(self, reads):
+        return self.locale
+
+    def recommend(self, cid, offered, rnd, items=None, held=None, round_estimated=False):
+        self.calls.append({"offered": offered, "round": rnd, "held": list(held or [])})
+        known = [a for a in offered if a]
+        pick = min(known, key=int)
+        cards = [{"augment_id": a, "name": NAMES.get(a, "?"), "score": 1.0, "tier": "good", "hints": []}
+                 for a in offered]
+        return {"champion": "Ahri", "round": rnd, "round_estimated": round_estimated, "patch": "16.24",
+                "cards": cards, "best": pick, "tie_break": None, "pick": pick, "plan": [], "reason": "test",
+                "held": [NAMES[h] for h in held or []]}
+
+
+def _run(loop, clock, until, step=0.35):
+    while clock.t < until:
+        loop.tick()
+        clock.t = round(clock.t + step, 2)
+
+
+def test_whole_game(tmp_path):
+    clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
+    feed = Feed(clock)
+    posts, echoes = [], []
+    log = GameLog(tmp_path)
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", log,
+                    post=lambda *m: posts.append(m[0]), echo=echoes.append, feed=feed, grabber=screen,
+                    window_fn=lambda: WIN, foreground_fn=lambda w: True, mouse=mouse, clock=clock)
+
+    _run(loop, clock, 2)                                     # in game, no offer
+    assert rec.locale == "zh_my" and not posts
+
+    screen.offer = ("1", "2", "3", "4")                      # round 1
+    _run(loop, clock, 4)
+    assert posts == ["show"] and rec.calls[-1]["round"] == 1 and mouse.active.is_set()
+    mouse.click_card(2)                                      # reroll button under card 3 ...
+    _run(loop, clock, 4.4)
+    assert posts[-1] == "hide"
+    screen.offer = ("1", "2", "5", "4")                      # ... card 3 changed: a reroll, panel back
+    _run(loop, clock, 6)
+    assert posts[-1] == "show" and rec.calls[-1]["round"] == 1 and len(rec.calls) == 2
+    mouse.click_card(1)                                      # pick card 2
+    _run(loop, clock, 6.8)
+    screen.offer = None
+    _run(loop, clock, 10)
+    assert loop.session.held == ["2"] and not mouse.active.is_set()
+
+    feed.level = 7
+    screen.offer = ("6", "7", "8", "9")                      # round 2: held augment passed on
+    _run(loop, clock, 12)
+    assert rec.calls[-1] == {"offered": ["6", "7", "8", "9"], "round": 2, "held": ["2"]}
+    mouse.click_card(0)
+    mouse.click_card(3)                                      # the last click before the offer closes counts
+    _run(loop, clock, 12.5)
+    screen.offer = None
+    _run(loop, clock, 16)
+    assert loop.session.held == ["2", "9"]
+
+    feed.result = "Win"
+    _run(loop, clock, 18)
+    events = [json.loads(l) for l in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    kinds = [e["event"] for e in events]
+    assert kinds == ["game_start", "offer", "offer", "pick", "offer", "pick", "game_end"]
+    picks = [e for e in events if e["event"] == "pick"]
+    assert [p["picked"] for p in picks] == ["2", "9"]
+    assert [p["followed"] for p in picks] == [False, False]   # the fake recommends the lowest id
+    assert events[-1]["held"] == ["2", "9"] and events[-1]["result"] == "Win"
+    assert any("Picked: Mind to Matter" in e for e in echoes)
+
+    g = games(tmp_path / "log.jsonl")
+    assert len(g) == 1 and g[0]["result"] == "Win" and len(g[0]["picks"]) == 2
+    text = report(tmp_path / "log.jsonl")
+    assert "1 games logged (1 finished, 1 won)" in text and "Followed the recommendation in 0 of 2" in text
+
+
+def test_stray_click_hides_then_panel_returns(tmp_path):
+    clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
+    posts = []
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    post=lambda *m: posts.append(m[0]), echo=lambda s: None, feed=Feed(clock), grabber=screen,
+                    window_fn=lambda: WIN, foreground_fn=lambda w: True, mouse=mouse, clock=clock)
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 1)
+    mouse.click_card(0)
+    _run(loop, clock, 1.5)
+    assert posts[-1] == "hide"
+    _run(loop, clock, 5)                                     # still up: the click wasn't a pick
+    assert posts[-1] == "show"
+
+
+def test_game_window_in_background_hides_panel(tmp_path):
+    clock, screen, rec = Clock(), Screen(), Rec()
+    posts = []
+    front = {"yes": True}
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    post=lambda *m: posts.append(m[0]), echo=lambda s: None, feed=Feed(clock), grabber=screen,
+                    window_fn=lambda: WIN, foreground_fn=lambda w: front["yes"], mouse=None, clock=clock)
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 1)
+    front["yes"] = False
+    _run(loop, clock, 2)
+    assert posts == ["show", "hide"]

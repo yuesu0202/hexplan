@@ -82,24 +82,53 @@ def test_offer_needs_two_distinct_augments():
 def test_session_rounds_rerolls_late_join_and_new_game():
     s = Session()
     s.on_feed(5.0)
-    o, changed = s.on_offer(("1", "2", "3"), 10.0)
-    assert o.round == 1 and changed
-    o, changed = s.on_offer(("1", "2", "3"), 10.3)
+    o, changed = s.on_offer(("1", "2", "3", "8"), 10.0, level=3)
+    assert o.round == 1 and changed and not o.estimated
+    o, changed = s.on_offer(("1", "2", "3", "8"), 10.3)
     assert o.round == 1 and not changed
-    o, changed = s.on_offer(("1", "4", "3"), 11.0)           # reroll of one card
+    o, changed = s.on_offer(("1", "4", "3", "8"), 11.0)           # reroll of one card
     assert o.round == 1 and changed and o.rerolls == 1
-    assert not s.on_nothing(12.0) and s.on_nothing(13.5)
-    o, _ = s.on_offer(("5", "6", "7"), 200.0)
+    o, changed = s.on_offer(("1", None, "3", "8"), 11.3)           # one title misread for a moment: same offer
+    assert o.ids == ("1", "4", "3", "8") and not changed
+    assert s.on_nothing(12.0) is None
+    closed = s.on_nothing(13.5)
+    assert closed is o and closed.picked is None and s.unknown_picks == 1
+    o, _ = s.on_offer(("5", "6", "7", "9"), 200.0)
     assert o.round == 2
     assert not s.on_feed(600.0)
-    assert s.on_feed(3.0)                                    # game time went back: new game
-    o, _ = s.on_offer(("1", "2", "3"), 300.0)
+    assert s.on_feed(3.0)                                          # game time went back: new game
+    assert s.held == [] and s.unknown_picks == 0
+    o, _ = s.on_offer(("1", "2", "3", "8"), 300.0)
     assert o.round == 1
 
+
+def test_late_join_estimates_round_from_level():
+    from hexplan.live.session import round_from_level
+
+    assert [round_from_level(lv) for lv in (None, 1, 3, 6, 7, 10, 11, 14, 15, 18)] == \
+        [None, 1, 1, 1, 2, 2, 3, 3, 4, 4]
     late = Session()
     late.on_feed(400.0)
-    o, _ = late.on_offer(("1", "2", "3"), 1.0)
-    assert o.round is None
+    o, _ = late.on_offer(("1", "2", "3", "8"), 1.0, level=11)
+    assert o.round == 3 and o.estimated
+    late.on_nothing(5.0)
+    o, _ = late.on_offer(("5", "6", "7", "9"), 50.0, level=15)
+    assert o.round == 4 and o.estimated
+
+
+def test_click_then_close_is_a_pick_click_then_change_is_a_reroll():
+    s = Session()
+    s.on_feed(5.0)
+    s.on_offer(("1", "2", "3", "8"), 10.0)
+    s.on_click(2)                                                  # reroll button under card 3
+    s.on_offer(("1", "2", "4", "8"), 11.0)
+    assert s.current.clicked is None and s.current.rerolls == 1
+    s.on_click(1)
+    closed = s.on_nothing(14.0)
+    assert closed.picked == "2" and s.held == ["2"]
+    s.on_offer(("5", "6", None, "9"), 100.0)
+    s.on_click(2)                                                  # the unread card: pick unknown
+    assert s.on_nothing(103.0).picked is None and s.held == ["2"]
 
 
 STATIC = StaticData(

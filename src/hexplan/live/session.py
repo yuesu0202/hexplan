@@ -1,12 +1,17 @@
-"""Which pick round an offer belongs to.
+"""One game as hexplan sees it: offers, the pick round, which card was picked, the augments held.
 
-Mayhem has four augment rounds (arammeta's round 1-4). We count offer screens:
-- a new set of cards is a new round;
-- a set that shares at least two cards with the open one is a reroll of one card, same round;
-- an offer counts as closed once no cards were read for CLOSE_S seconds;
-- if hexplan started after the game was already running (first game time seen > LATE_S), earlier rounds may have
-  been missed, so the round is unknown (None) and the score uses all rounds.
-A new game is detected when the game time goes backwards.
+Pick round. Mayhem offers augments at levels 3, 7, 11 and 15; after the first, an offer opens when you're back
+at base after dying (LoL wiki, ARAM: Mayhem). arammeta's rounds 1-4 are these four picks.
+- Offers are counted: a new set of cards is the next round; a set sharing all but one card with the open offer
+  is a reroll (same round).
+- If hexplan started after the game was running (first game time seen > LATE_S), earlier offers may have been
+  missed, so the first offer's round is estimated from the level (how many of 3/7/11/15 it has reached, since
+  ARAM players die often and take an offer soon after reaching the level), and counted from there. The round
+  is marked as estimated.
+
+Pick. The game's local data feed doesn't list augments, so the pick comes from the screen: a left click on a
+card (MouseWatcher) followed by the offer closing means that card was picked. A click followed by that card
+changing is a reroll. An offer that closes without a click on a card leaves the pick unknown.
 """
 
 from __future__ import annotations
@@ -15,16 +20,26 @@ from dataclasses import dataclass, field
 
 CLOSE_S = 2.0
 LATE_S = 90.0
-ROUNDS = 4
+ROUND_LEVELS = (3, 7, 11, 15)
+ROUNDS = len(ROUND_LEVELS)
+
+
+def round_from_level(level: int | None) -> int | None:
+    if not level:
+        return None
+    return max(1, min(ROUNDS, sum(level >= lv for lv in ROUND_LEVELS)))
 
 
 @dataclass
 class Offer:
-    ids: tuple[str, ...]
+    ids: tuple[str | None, ...]
     round: int | None
     first_seen: float
     last_seen: float
     rerolls: int = 0
+    estimated: bool = False          # round estimated from the level (hexplan joined mid-game)
+    clicked: int | None = None       # index of the card last clicked while this offer was up
+    picked: str | None = None
 
 
 @dataclass
@@ -33,35 +48,65 @@ class Session:
     current: Offer | None = None
     joined_late: bool | None = None
     last_game_time: float | None = None
-    new_game: bool = False
+    held: list[str] = field(default_factory=list)
+    unknown_picks: int = 0
 
     def on_feed(self, game_time: float) -> bool:
-        """Returns True when a new game started."""
+        """Returns True when a new game started (game time went backwards)."""
         started = self.last_game_time is not None and game_time + 5 < self.last_game_time
         if started:
             self.offers, self.current, self.joined_late = [], None, None
+            self.held, self.unknown_picks = [], 0
         if self.joined_late is None:
             self.joined_late = game_time > LATE_S and not self.offers
         self.last_game_time = game_time
         return started
 
-    def on_offer(self, ids: tuple[str, ...], now: float) -> tuple[Offer, bool]:
+    def _next_round(self, level: int | None) -> tuple[int | None, bool]:
+        if self.offers:
+            prev = self.offers[-1]
+            if prev.round is None:
+                return round_from_level(level) if self.joined_late else None, bool(self.joined_late)
+            return min(ROUNDS, prev.round + 1), prev.estimated
+        if self.joined_late:
+            return round_from_level(level), True
+        return 1, False
+
+    def on_offer(self, ids: tuple[str | None, ...], now: float, level: int | None = None) -> tuple[Offer, bool]:
         """Returns the offer and whether its cards changed (new round or reroll)."""
         cur = self.current
-        if cur and len(set(ids) & set(cur.ids)) >= 2:
-            changed = set(ids) != set(cur.ids)
-            if changed:
-                cur.ids, cur.rerolls = ids, cur.rerolls + 1
-            cur.last_seen = now
-            return cur, changed
-        rnd = None if self.joined_late else min(ROUNDS, len(self.offers) + 1)
-        self.current = Offer(ids, rnd, now, now)
+        if cur and len(ids) == len(cur.ids):
+            same = sum(a == b and a is not None for a, b in zip(ids, cur.ids))
+            known = sum(a is not None for a in ids)
+            if same >= max(1, known - 1):
+                changed = [i for i, (a, b) in enumerate(zip(ids, cur.ids)) if a != b and a is not None]
+                if changed:
+                    filled = all(cur.ids[i] is None for i in changed)    # a card read now that wasn't before
+                    if not filled:
+                        cur.rerolls += 1
+                        if cur.clicked in changed:                       # that click was the reroll button
+                            cur.clicked = None
+                    cur.ids = tuple(a if a is not None else b for a, b in zip(ids, cur.ids))
+                cur.last_seen = now
+                return cur, bool(changed)
+        rnd, est = self._next_round(level)
+        self.current = Offer(ids, rnd, now, now, estimated=est)
         self.offers.append(self.current)
         return self.current, True
 
-    def on_nothing(self, now: float) -> bool:
-        """No cards on screen. Returns True when the open offer just closed."""
-        if self.current and now - self.current.last_seen > CLOSE_S:
+    def on_click(self, index: int | None) -> None:
+        if self.current is not None and index is not None and index < len(self.current.ids):
+            self.current.clicked = index
+
+    def on_nothing(self, now: float) -> Offer | None:
+        """No cards on screen. Returns the offer that just closed (with .picked set if known), else None."""
+        cur = self.current
+        if cur and now - cur.last_seen > CLOSE_S:
             self.current = None
-            return True
-        return False
+            if cur.clicked is not None and cur.ids[cur.clicked]:
+                cur.picked = cur.ids[cur.clicked]
+                self.held.append(cur.picked)
+            else:
+                self.unknown_picks += 1
+            return cur
+        return None

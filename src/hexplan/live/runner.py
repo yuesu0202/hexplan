@@ -5,25 +5,27 @@ Each tick (about 3 per second):
 2. grab only the three title boxes from the game window and read them (recognition only, ~30 ms);
    skip the read when the pixels haven't changed;
 3. two or more titles matched to Mayhem augments = an offer: score it, show the overlay, log it;
+   a left click on a card followed by the offer closing = that card was picked (augments held);
 4. while the layout hasn't been confirmed on this computer, run full text detection on the card area every few
    seconds to find the titles and save the measured layout.
 
-Everything stays on this computer. The log (data/live/log.jsonl) and one raw feed sample per game
-(data/live/feed-*.json, contains the other players' names) are in data/, which is gitignored.
+Everything stays on this computer, in data/live/ (gitignored): log.jsonl (offers, picks, results), errors.log,
+and with --save-frames, title-area images and one raw feed sample per game (it contains other players' names).
 """
 
 from __future__ import annotations
 
 import json
 import threading
-from dataclasses import replace
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
 from . import layout as L
+from .engine import format_text
 from .match import AugmentMatcher, is_stat_shard, normalize
 
 TICK_S = 0.35
@@ -32,6 +34,8 @@ DETECT_S = 4.0          # full detection at most this often, only while the layo
 SAME_ROW_H = 0.03       # title texts within this share of the window height are one row
 MAX_FRAMES = 40         # --save-frames keeps at most this many images per run
 MIN_KNOWN = 2           # titles that must match an augment to count as an offer
+STALE_DAYS = 10
+RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
 
 
 def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatcher) -> list[dict]:
@@ -138,13 +142,214 @@ def _echo(text: str) -> None:
     print(text, flush=True)
 
 
+class LiveLoop:
+    """One step per tick(); every outside dependency (feed, screen, game window, mouse, clock) can be replaced,
+    so a whole game can be simulated in tests."""
+
+    def __init__(self, rec, matcher, reader, layout: L.Layout, layout_path: Path, log: GameLog,
+                 post=lambda *m: None, echo=_echo, champion: str | None = None, save_frames: bool = False,
+                 show_numbers: bool = False, feed=None, grabber=None, window_fn=None, foreground_fn=None,
+                 mouse=None, clock=time.monotonic):
+        from .session import Session
+
+        self.rec, self.matcher, self.reader = rec, matcher, reader
+        self.layout, self.layout_path, self.log = layout, layout_path, log
+        self.post, self.echo, self.champion = post, echo, champion
+        self.save_frames, self.show_numbers = save_frames, show_numbers
+        self.feed, self.grabber, self.mouse, self.clock = feed, grabber, mouse, clock
+        self.window_fn, self.foreground_fn = window_fn, foreground_fn
+        self.session = Session()
+        self.state = None
+        self.last_feed = self.last_detect = self.last_saved = -1e9
+        self.saved = 0
+        self.ended = False
+        self.started = False
+        self.last_thumb = self.last_read = None
+        self.last_count = 4          # Mayhem offers four cards (16.24); three-card offers are tried too
+        self.shown: tuple | None = None
+        self.card: dict | None = None
+        self.hidden = True
+        self.hidden_at = -1e9
+
+    # --- pieces of a tick ---
+    def _poll_feed(self, now: float) -> None:
+        if now - self.last_feed < FEED_S or self.feed is None:
+            return
+        self.last_feed = now
+        from .feed import parse
+
+        raw = self.feed.fetch()
+        st = parse(raw, self.rec.static) if raw else None
+        if not st:
+            return
+        new_game = self.session.on_feed(st.game_time)
+        if new_game or not self.started:
+            self.started, self.ended, self.shown = True, False, None
+            self.rec.locale_from_champion(st.champion_id, st.champion_name)
+            sample = self.log.sample(raw).name if self.save_frames else None
+            self.log.event("game_start", champion_id=st.champion_id, game_mode=st.game_mode,
+                           game_time=round(st.game_time), level=st.level, locale=self.rec.locale,
+                           feed_augments=st.augments, sample=sample)
+            self.echo(f"Game found: {self.rec.champion_display(st.champion_id)} ({st.game_mode}), "
+                      f"client language {self.rec.locale}"
+                      + ("; started mid-game, so rounds are estimated from your level" if self.session.joined_late
+                         else ""))
+        if st.champion_id:
+            self.rec.prepare(st.champion_id)
+        if st.result and not self.ended:
+            self.ended = True
+            self.log.event("game_end", champion_id=st.champion_id, result=st.result, game_time=round(st.game_time),
+                           items=st.items, level=st.level, held=list(self.session.held),
+                           unknown_picks=self.session.unknown_picks)
+            self.echo(f"Game over: {st.result}. Held: "
+                      + (", ".join(self.rec.display_name(h) for h in self.session.held) or "none recorded"))
+        self.state = st
+
+    def _read(self, win) -> tuple[tuple | None, list[dict], int]:
+        boxes3 = self.layout.boxes(win.width, win.height, 3)
+        boxes4 = self.layout.boxes(win.width, win.height, 4)
+        region = _union(boxes3 + boxes4)
+        img = self.grabber.grab(win, region)
+        thumb = _thumb(img)
+        if (self.last_thumb is not None and self.last_read is not None and thumb.shape == self.last_thumb.shape
+                and np.abs(thumb - self.last_thumb).mean() < 1.5):
+            return self.last_read
+        ids, reads, count = None, [], self.last_count
+        order = (boxes4, boxes3) if self.last_count == 4 else (boxes3, boxes4)
+        for boxes in order:
+            reads = read_cards(img, _relative(boxes, region), self.reader, self.matcher)
+            ids = offer_ids(reads)
+            if ids:
+                count = self.last_count = len(boxes)
+                break
+        self.last_thumb, self.last_read = thumb, (ids, reads, count)
+        self._img = img
+        return ids, reads, count
+
+    def _clicks(self, win) -> None:
+        if self.mouse is None:
+            return
+        from .mouse import card_at
+
+        cur = self.session.current
+        for _, x, y in self.mouse.take():
+            if cur is None:
+                continue
+            idx = card_at(x, y, win, self.layout, len(cur.ids))
+            if idx is not None:
+                self.session.on_click(idx)
+                self._hide()             # picked (or rerolled: the overlay comes back when the card changes)
+
+    def _hide(self) -> None:
+        if not self.hidden:
+            self.post("hide")
+            self.hidden = True
+            self.hidden_at = self.clock()
+
+    def _show(self, card: dict, win) -> None:
+        self.post("show", card, win)
+        self.hidden = False
+
+    def _on_offer(self, win, ids, reads, count, now: float) -> None:
+        if not self.layout.confirmed:
+            self.layout = replace(self.layout, confirmed=True)
+            L.save(self.layout, self.layout_path)
+        st = self.state
+        offer, changed = self.session.on_offer(ids, now, st.level if st else None)
+        if self.mouse is not None:
+            self.mouse.active.set()
+        if not changed and self.shown == offer.ids:
+            if self.hidden and self.card and now - self.hidden_at > RESHOW_S:
+                self._show(self.card, win)       # the click wasn't a pick: the offer is still up
+            return
+        self.shown = offer.ids
+        cid = self.champion or (st.champion_id if st else None)
+        items = st.items if st else []
+        if self.rec.locale == "en_us" or not st:
+            self.rec.detect_locale(reads)
+        card = self.rec.recommend(cid, list(offer.ids), offer.round, items, self.session.held, offer.estimated)
+        card["show_numbers"] = self.show_numbers
+        # the card frame is a little wider than its title box
+        card["cards_right"] = self.layout.boxes(win.width, win.height, count)[-1][2] + int(0.02 * win.height)
+        self.card = card
+        self._show(card, win)
+        self.echo(format_text(card))
+        self.log.event("offer", champion_id=cid, round=offer.round, round_estimated=offer.estimated,
+                       rerolls=offer.rerolls, offered=list(offer.ids), reads=[r["text"] for r in reads],
+                       best=card["best"], pick=card["pick"],
+                       scores={c["augment_id"]: c["score"] for c in card["cards"] if c["augment_id"]},
+                       held=list(self.session.held), items=items, level=st.level if st else None,
+                       game_time=round(st.game_time) if st else None)
+        if self.save_frames:
+            self.log.frame(self._img, "offer")
+
+    def _on_nothing(self, win, reads, now: float) -> None:
+        closed = self.session.on_nothing(now)
+        if closed:
+            self._hide()
+            self.shown = None
+            if self.mouse is not None:
+                self.mouse.active.clear()
+            rec_pick = (self.card or {}).get("pick")
+            self.log.event("pick", round=closed.round, offered=list(closed.ids), picked=closed.picked,
+                           recommended=rec_pick, followed=(closed.picked == rec_pick) if closed.picked else None)
+            self.echo("Picked: " + (self.rec.display_name(closed.picked) if closed.picked else
+                                    "not seen (no click on a card was detected)"))
+        if not self.layout.confirmed and now - self.last_detect >= DETECT_S:
+            self.last_detect = now
+            band = self.layout.band(win.width, win.height)
+            found = find_titles(self.grabber.grab(win, band), band[:2], win.width, win.height, self.reader,
+                                self.matcher)
+            if found:
+                self.layout = found
+                L.save(found, self.layout_path)
+                self.last_thumb = None
+                self.echo(f"Card titles found and layout saved ({found.source}).")
+        if (self.save_frames and self.saved < MAX_FRAMES and now - self.last_saved >= 5.0
+                and sum(len(normalize(r["text"])) >= 2 and r["conf"] >= 0.7 for r in reads) >= 2):
+            self.last_saved, self.saved = now, self.saved + 1
+            band = self.layout.band(win.width, win.height)
+            self.log.frame(self.grabber.grab(win, band), "unmatched")
+            self.log.event("unmatched", reads=[(r["text"], r["conf"]) for r in reads],
+                           window=[win.width, win.height])
+
+    # --- the step ---
+    def tick(self) -> float:
+        """Returns how long to wait before the next tick."""
+        now = self.clock()
+        self._poll_feed(now)
+        win = self.window_fn()
+        if not win or not self.foreground_fn(win):
+            self._hide()
+            return 1.0 if not win else TICK_S
+        ids, reads, count = self._read(win)
+        self._clicks(win)
+        if ids:
+            self._on_offer(win, ids, reads, count, now)
+        else:
+            self._on_nothing(win, reads, now)
+        return TICK_S
+
+
+def data_age_note(rec) -> str | None:
+    """A hint when the statistics are older than a patch is likely to last."""
+    try:
+        age = (time.time() - (rec.am / "manifest.json").stat().st_mtime) / 86400
+    except OSError:
+        return None
+    if age > STALE_DAYS:
+        return (f"Statistics are {age:.0f} days old (patch {rec.patch}). After a new patch, run "
+                "`uv run python -m hexplan refresh --skip-tencent` (a few minutes).")
+    return None
+
+
 def run(data_root: Path, overlay: bool = True, champion: str | None = None, save_frames: bool = False,
-        echo=_echo) -> int:
+        show_numbers: bool = False, echo=_echo) -> int:
     from .capture import Grabber, dpi_aware, game_window, is_foreground
-    from .engine import Recommender, format_text
-    from .feed import Feed, parse
+    from .engine import Recommender
+    from .feed import Feed
+    from .mouse import MouseWatcher
     from .ocr import Reader
-    from .session import Session
 
     dpi_aware()
     rec = Recommender(data_root)
@@ -152,7 +357,6 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
     reader = Reader()
     live_dir = data_root / "live"
     layout_path = live_dir / "layout.json"
-    layout = L.load(layout_path)
     log = GameLog(live_dir)
     stop = threading.Event()
     ui = None
@@ -161,109 +365,31 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
 
         ui = Overlay()
     post = (lambda *m: ui.post(*m)) if ui else (lambda *m: None)
-    echo(f"hexplan live: {len(matcher)} Mayhem augment names, patch {rec.patch}, layout: {layout.source}. "
-         "Waiting for a game (borderless or windowed). Ctrl+C to stop.")
+    echo(f"hexplan live: patch {rec.patch} statistics, {len(rec.mayhem_ids())} Mayhem augments. Waiting for a "
+         "game (borderless or windowed). Ctrl+C to stop.")
+    note = data_age_note(rec)
+    if note:
+        echo(note)
+    mouse = MouseWatcher()
 
     def worker():
-        nonlocal layout
-        grab = Grabber()
-        feed = Feed()
-        session = Session()
-        state, last_feed, last_detect, sampled, ended = None, 0.0, 0.0, False, False
-        last_thumb, last_reads, shown = None, None, None
-        last_saved, saved = 0.0, 0
-        last_count = 4          # Mayhem offers four cards (16.24); three-card offers are tried too
+        loop = LiveLoop(rec, matcher, reader, L.load(layout_path), layout_path, log, post=post, echo=echo,
+                        champion=champion, save_frames=save_frames, show_numbers=show_numbers, feed=Feed(),
+                        grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse)
+        last_error = -1e9
         while not stop.is_set():
-            now = time.monotonic()
-            if now - last_feed >= FEED_S:
-                last_feed = now
-                raw = feed.fetch()
-                st = parse(raw, rec.static) if raw else None
-                if st:
-                    if session.on_feed(st.game_time):
-                        sampled, ended, shown = False, False, None
-                    if not sampled:
-                        path = log.sample(raw)
-                        sampled = True
-                        log.event("game_start", champion_id=st.champion_id, champion=st.champion_name,
-                                  game_mode=st.game_mode, game_time=round(st.game_time), feed_augments=st.augments,
-                                  sample=path.name)
-                        echo(f"Game found: {st.champion_name} ({st.game_mode}); feed sample saved to {path}")
-                    if st.champion_id:
-                        rec.prepare(st.champion_id)
-                    if st.result and not ended:
-                        ended = True
-                        log.event("game_end", champion_id=st.champion_id, result=st.result,
-                                  game_time=round(st.game_time), items=st.items, level=st.level,
-                                  feed_augments=st.augments)
-                        echo(f"Game over: {st.result}")
-                    state = st
-            win = game_window()
-            if not win or not is_foreground(win):
-                post("hide")
-                stop.wait(1.0 if not win else TICK_S)
-                continue
-            boxes3 = layout.boxes(win.width, win.height, 3)
-            boxes4 = layout.boxes(win.width, win.height, 4)
-            region = _union(boxes3 + boxes4)
-            img = grab.grab(win, region)
-            thumb = _thumb(img)
-            if last_thumb is not None and last_reads is not None and np.abs(thumb - last_thumb).mean() < 1.5:
-                ids, reads = last_reads
-            else:
-                ids, reads = None, []
-                order = (boxes4, boxes3) if last_count == 4 else (boxes3, boxes4)
-                for boxes in order:
-                    reads = read_cards(img, _relative(boxes, region), reader, matcher)
-                    ids = offer_ids(reads)
-                    if ids:
-                        last_count = len(boxes)
-                        break
-                last_thumb, last_reads = thumb, (ids, reads)
-            if ids:
-                if not layout.confirmed:
-                    layout = replace(layout, confirmed=True)
-                    L.save(layout, layout_path)
-                offer, changed = session.on_offer(ids, now)
-                if changed or shown != ids:
-                    shown = ids
-                    cid = champion or (state.champion_id if state else None)
-                    items = state.items if state else []
-                    rec.detect_locale(reads)
-                    card = rec.recommend(cid, list(ids), offer.round, items)
-                    # the card frame is a little wider than its title box
-                    card["cards_right"] = layout.boxes(win.width, win.height, len(ids))[-1][2] + int(0.02 * win.height)
-                    post("show", card, win)
-                    echo(format_text(card))
-                    log.event("offer", champion_id=cid, round=offer.round, rerolls=offer.rerolls,
-                              offered=list(ids), reads=[r["text"] for r in reads], best=card["best"],
-                              tie_break=card["tie_break"], scores={c["augment_id"]: c["score"] for c in card["cards"]
-                                                                   if c["augment_id"]},
-                              items=items, level=state.level if state else None,
-                              game_time=round(state.game_time) if state else None)
-                    if save_frames:
-                        log.frame(img, "offer")
-            else:
-                if session.on_nothing(now):
-                    post("hide")
-                    shown = None
-                if not layout.confirmed and now - last_detect >= DETECT_S:
-                    last_detect = now
-                    band = layout.band(win.width, win.height)
-                    found = find_titles(grab.grab(win, band), band[:2], win.width, win.height, reader, matcher)
-                    if found:
-                        layout = found
-                        L.save(layout, layout_path)
-                        last_thumb = None
-                        echo(f"Card titles found and layout saved ({layout.source}).")
-                if (save_frames and saved < MAX_FRAMES and now - last_saved >= 5.0
-                        and sum(len(normalize(r["text"])) >= 2 and r["conf"] >= 0.7 for r in reads) >= 2):
-                    last_saved, saved = now, saved + 1
-                    band = layout.band(win.width, win.height)
-                    log.frame(grab.grab(win, band), "unmatched")
-                    log.event("unmatched", reads=[(r["text"], r["conf"]) for r in reads],
-                              window=[win.width, win.height])
-            stop.wait(TICK_S)
+            try:
+                wait = loop.tick()
+            except Exception:                      # keep going: one bad frame must not end the helper
+                import traceback
+
+                with (live_dir / "errors.log").open("a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now().isoformat(timespec='seconds')}\n{traceback.format_exc()}\n")
+                if time.monotonic() - last_error > 60:
+                    echo(f"hexplan live: an error was logged to {live_dir / 'errors.log'}; continuing.")
+                    last_error = time.monotonic()
+                wait = 1.0
+            stop.wait(wait)
 
     t = threading.Thread(target=worker, name="hexplan-live", daemon=True)
     t.start()
@@ -277,6 +403,7 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
         pass
     finally:
         stop.set()
+        mouse.stop()
     return 0
 
 

@@ -145,7 +145,13 @@ def _live(args) -> int:
     try:
         if args.image:
             return runner.read_images(args.image, args.data, champion=args.champion, rnd=args.round, items=args.items)
-        return runner.run(args.data, overlay=not args.no_overlay, champion=args.champion, save_frames=args.save_frames)
+        if args.report:
+            from .live.report import report
+
+            print(report(args.data / "live" / "log.jsonl", args.data))
+            return 0
+        return runner.run(args.data, overlay=not args.no_overlay, champion=args.champion, save_frames=args.save_frames,
+                          show_numbers=args.show_numbers)
     except (ImportError, RuntimeError) as e:
         print(f"hexplan live: {e}", file=sys.stderr)
         return 2
@@ -194,6 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     lv.add_argument("--items", nargs="+", default=[], help="items held, for --image")
     lv.add_argument("--no-overlay", action="store_true", help="print to the console instead of the game window")
     lv.add_argument("--save-frames", action="store_true", help="save card images to data/live/frames (debugging)")
+    lv.add_argument("--show-numbers", action="store_true",
+                    help="show win-rate points in the window, not only tier words")
+    lv.add_argument("--report", action="store_true", help="summarise the games hexplan live has logged")
 
     rf = sub.add_parser("refresh", help="per-patch routine: fetch everything, find the previous patch, analyze")
     rf.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")

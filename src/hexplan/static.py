@@ -139,6 +139,8 @@ class StaticData:
     champions: dict[str, str] = field(default_factory=dict)
     champion_info: dict[str, dict] = field(default_factory=dict)
     augment_names: dict[str, dict[str, str]] = field(default_factory=dict)    # locale -> id -> name
+    item_names: dict[str, dict[str, str]] = field(default_factory=dict)       # locale -> id -> name
+    champion_names: dict[str, dict[str, str]] = field(default_factory=dict)   # locale -> numeric key -> name
 
     def augment_name(self, aid: Any) -> str:
         a = self.augments.get(str(aid))
@@ -175,6 +177,7 @@ def download_static(out_dir: Path, session=None, version: str | None = None) -> 
         champion_info=parse_champion_info(full),
         augment_names=fetch_augment_names(session),
     )
+    data.item_names, data.champion_names = fetch_ddragon_names(session, version)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1), encoding="utf-8")
     return data
@@ -188,12 +191,38 @@ def fetch_augment_names(session, locales=NAME_LOCALES) -> dict[str, dict[str, st
     return out
 
 
+def _ddragon_locale(locale: str) -> str:
+    lang, _, region = locale.partition("_")
+    return f"{lang}_{region.upper()}"
+
+
+def fetch_ddragon_names(session, version: str, locales=NAME_LOCALES) -> tuple[dict, dict]:
+    """Item and champion names in other client languages (Data Dragon), for showing the plan the way the shop
+    and the client name things."""
+    items, champions = {}, {}
+    for loc in locales:
+        base = f"{DDRAGON}/cdn/{version}/data/{_ddragon_locale(loc)}"
+        items[loc] = {iid: it.get("name", "") for iid, it in _get_json(session, f"{base}/item.json")["data"].items()}
+        champions[loc] = parse_champions(_get_json(session, f"{base}/champion.json"))
+    return items, champions
+
+
 def ensure_augment_names(out_dir: Path, data: StaticData, session=None) -> StaticData:
-    """Add other-language augment names to an existing static.json (two small requests) if it lacks them."""
+    """Add other-language augment, item and champion names to an existing static.json (a few small requests)
+    if it lacks them."""
+    session = session or requests.Session()
+    changed = False
     missing = [loc for loc in NAME_LOCALES if loc not in (data.augment_names or {})]
     if missing:
-        data.augment_names = {**(data.augment_names or {}),
-                              **fetch_augment_names(session or requests.Session(), missing)}
+        data.augment_names = {**(data.augment_names or {}), **fetch_augment_names(session, missing)}
+        changed = True
+    missing = [loc for loc in NAME_LOCALES if loc not in (data.item_names or {})]
+    if missing and data.version:
+        items, champions = fetch_ddragon_names(session, data.version, missing)
+        data.item_names = {**(data.item_names or {}), **items}
+        data.champion_names = {**(data.champion_names or {}), **champions}
+        changed = True
+    if changed:
         (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1),
                                              encoding="utf-8")
     return data

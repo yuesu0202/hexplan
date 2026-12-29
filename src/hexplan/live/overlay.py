@@ -18,6 +18,7 @@ FG = "#e5e7eb"
 DIM = "#9ca3af"
 LINK = "#7cb3ff"
 VERDICT_COLOR = {"best": "#4ade80", "ok": FG, "reroll": DIM, "nodata": DIM, "unread": DIM}
+TIER_COLOR = {"strong": "#bbf7d0", "good": FG, "average": FG, "weak": DIM, "no data": DIM, "not read": DIM}
 WIDTH_H = 0.30          # window width as a share of the game window height
 MIN_WIDTH = 240
 GWL_EXSTYLE = -20
@@ -185,21 +186,29 @@ class Overlay:
             child.destroy()
         x, width = self._placement(card, win)
         wrap = width - 24
-        rnd = f"round {card['round']}" if card.get("round") else "round unknown"
+        if card.get("round"):
+            rnd = f"round {card['round']}" + (" (est.)" if card.get("round_estimated") else "")
+        else:
+            rnd = "round unknown"
         self._label(f"{card['champion']} · {rnd}", fg=DIM, size=9)
+        if card.get("held"):
+            self._label("Held: " + ", ".join(card["held"]), fg=DIM, size=9, wrap=wrap)
         pick = card.get("pick")
+        numbers = card.get("show_numbers")
         positions = ("1", "2", "3", "4")     # cards left to right
         if pick:
             pos = next(p for p, c in zip(positions, card["cards"]) if c.get("augment_id") == pick)
             name = next(c["name"] for c in card["cards"] if c.get("augment_id") == pick)
             self._label(f"Pick card {pos}: {name}", fg=VERDICT_COLOR["best"], bold=True, size=12, wrap=wrap)
         for pos, c in zip(positions, card["cards"]):
-            score = f"{c['score']:+.1f}" if c.get("score") is not None else "—"
-            chosen = pick and c.get("augment_id") == pick
-            fg = VERDICT_COLOR["best"] if chosen else (DIM if c["verdict"] in ("reroll", "nodata", "unread") else FG)
-            self._label(f"{pos}  {c['name']}  {score}", fg=fg, bold=bool(chosen), wrap=wrap)
-        if card.get("reason") or card.get("advice"):
-            self._label(card.get("reason") or card["advice"], fg=DIM, size=9, wrap=wrap)
+            chosen = bool(pick) and c.get("augment_id") == pick
+            value = (f"{c['score']:+.1f}" if numbers and c.get("score") is not None else c.get("tier", ""))
+            fg = VERDICT_COLOR["best"] if chosen else TIER_COLOR.get(c.get("tier"), FG)
+            self._label(f"{pos}  {c['name']}  ·  {value}", fg=fg, bold=chosen, wrap=wrap)
+            for h in c.get("hints", [])[:1]:
+                self._label("     " + h, fg=DIM, size=8, wrap=wrap)
+        if card.get("reason"):
+            self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
         for line in short_plan(card.get("plan", [])):
             self._label("· " + line, size=9, wrap=wrap)
         if card.get("credit_url"):
@@ -207,7 +216,8 @@ class Overlay:
             link.configure(cursor="hand2")
             url = card["credit_url"]
             link.bind("<ButtonPress-1>", lambda e: webbrowser.open(url))
-        self._label("pp = win-rate points vs this champion's average · right-click to hide", fg=DIM, size=8, wrap=wrap)
+        foot = ("numbers = win-rate points vs this champion's average · " if numbers else "") + "right-click to hide"
+        self._label(foot, fg=DIM, size=8, wrap=wrap)
         self.root.update_idletasks()
         if self._moved:
             x, y = self._moved
