@@ -169,7 +169,7 @@ class LiveLoop:
     def __init__(self, rec, matcher, reader, layout: L.Layout, layout_path: Path, log: GameLog,
                  post=lambda *m: None, echo=_echo, champion: str | None = None, save_frames: bool = False,
                  show_numbers: bool = False, feed=None, grabber=None, window_fn=None, foreground_fn=None,
-                 mouse=None, clock=time.monotonic):
+                 mouse=None, clock=time.monotonic, on_error=None):
         from .session import Session
 
         self.rec, self.matcher, self.reader = rec, matcher, reader
@@ -179,6 +179,7 @@ class LiveLoop:
         self.feed, self.grabber, self.mouse, self.clock = feed, grabber, mouse, clock
         self.window_fn, self.foreground_fn = window_fn, foreground_fn
         self.session = Session()
+        self.on_error, self.errors = on_error, 0
         self.state = None
         self.last_feed = self.last_detect = self.last_saved = self.last_forced = -1e9
         self.saved = 0
@@ -294,7 +295,14 @@ class LiveLoop:
         items = st.items if st else []
         if self.rec.locale == "en_us" or not st:
             self.rec.detect_locale(reads)
-        card = self.rec.recommend(cid, list(offer.ids), offer.round, items, self.session.held, offer.estimated)
+        try:
+            card = self.rec.recommend(cid, list(offer.ids), offer.round, items, self.session.held, offer.estimated)
+        except Exception:                 # still show what was read
+            self._error("recommend")
+            card = {"champion": "?", "round": offer.round, "cards": [
+                {"augment_id": a, "name": self.rec.display_name(a), "score": None, "tier": "no data", "hints": []}
+                for a in offer.ids], "best": None, "tie_break": None, "pick": None, "plan": [],
+                "reason": "Couldn't score this offer (see data/live/errors.log).", "held": []}
         card["show_numbers"] = self.show_numbers
         # the card frame is a little wider than its title box
         card["cards_right"] = self.layout.boxes(win.width, win.height, count)[-1][2] + int(0.02 * win.height)
@@ -341,10 +349,20 @@ class LiveLoop:
                            window=[win.width, win.height])
 
     # --- the step ---
+    def _error(self, where: str) -> None:
+        import traceback
+
+        self.errors += 1
+        if self.on_error:
+            self.on_error(where, traceback.format_exc())
+
     def tick(self) -> float:
         """Returns how long to wait before the next tick."""
         now = self.clock()
-        self._poll_feed(now)
+        try:
+            self._poll_feed(now)
+        except Exception:                 # a feed problem must not stop the card reading
+            self._error("feed")
         win = self.window_fn()
         if not win or not self.foreground_fn(win):
             self._hide()
@@ -432,22 +450,27 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
         echo(note)
     mouse = MouseWatcher()
 
+    last_error = [-1e9]
+
+    def on_error(where: str, trace: str) -> None:
+        with (live_dir / "errors.log").open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().isoformat(timespec='seconds')} [{where}]\n{trace}\n")
+        if time.monotonic() - last_error[0] > 60:
+            echo(f"hexplan live: an error was logged to {live_dir / 'errors.log'}; continuing.")
+            last_error[0] = time.monotonic()
+
     def worker():
         loop = LiveLoop(rec, matcher, reader, L.load(layout_path), layout_path, log, post=post, echo=echo,
                         champion=champion, save_frames=save_frames, show_numbers=show_numbers, feed=Feed(),
-                        grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse)
-        last_error = -1e9
+                        grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse,
+                        on_error=on_error)
         while not stop.is_set():
             try:
                 wait = loop.tick()
             except Exception:                      # keep going: one bad frame must not end the helper
                 import traceback
 
-                with (live_dir / "errors.log").open("a", encoding="utf-8") as f:
-                    f.write(f"{datetime.now().isoformat(timespec='seconds')}\n{traceback.format_exc()}\n")
-                if time.monotonic() - last_error > 60:
-                    echo(f"hexplan live: an error was logged to {live_dir / 'errors.log'}; continuing.")
-                    last_error = time.monotonic()
+                on_error("tick", traceback.format_exc())
                 wait = 1.0
             stop.wait(wait)
 

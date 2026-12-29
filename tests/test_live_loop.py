@@ -233,3 +233,27 @@ def test_game_window_in_background_hides_panel(tmp_path):
     front["yes"] = False
     _run(loop, clock, 2)
     assert posts == ["show", "hide"]
+
+
+def test_feed_and_scoring_errors_do_not_stop_card_reading(tmp_path):
+    clock, screen = Clock(), Screen()
+    errors, posts = [], []
+
+    class BadFeed:
+        def fetch(self):
+            return {"activePlayer": {"riotId": "x"}, "allPlayers": "not a list"}   # parse() will fail
+
+    class BadRec(Rec):
+        def recommend(self, *a, **k):
+            raise ValueError("broken data")
+
+    loop = LiveLoop(BadRec(), AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json",
+                    GameLog(tmp_path), post=lambda *m: posts.append(m), echo=lambda s: None, feed=BadFeed(),
+                    grabber=screen, window_fn=lambda: WIN, foreground_fn=lambda w: True, clock=clock,
+                    on_error=lambda where, tb: errors.append(where))
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 2)
+    assert "feed" in errors and "recommend" in errors
+    shown = [m for m in posts if m[0] == "show"]
+    assert shown and [c["name"] for c in shown[0][1]["cards"]] == ["Blunt Force", "Mind to Matter", "Leg Day",
+                                                                   "Transmute: Gold"]
