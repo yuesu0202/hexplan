@@ -17,6 +17,7 @@ HELP_URL = "https://github.com/yuesu0202/hexplan#readme"
 HELP_URL_ZH = "https://github.com/yuesu0202/hexplan/blob/main/README.zh-CN.md"
 AM_URL = "https://arammeta.com/?ref=hexplan"
 LANG_LABEL = {"en_us": "English", "zh_my": "简体中文", "zh_tw": "繁體中文"}
+LANG_AUTO = "Auto / 自动"
 DOT = {"green": "#16a34a", "grey": "#9ca3af", "amber": "#d97706", "red": "#dc2626"}
 ACTIVITY_MAX = 400                                      # lines kept in the Activity tab
 
@@ -61,6 +62,9 @@ class MainWindow:
         ttk.Label(names, text=self.tr("tagline"), font=self.small, foreground="#6b7280").pack(anchor="w")
         ttk.Button(head, text=self.tr("help"),
                    command=lambda: webbrowser.open(HELP_URL if lg_en else HELP_URL_ZH)).pack(side="right")
+        self.lang_box = self._language_box(head)
+        self.lang_box.pack(side="right", padx=(0, 8))
+        ttk.Label(head, text="🌐", font=self.font).pack(side="right", padx=(0, 2))
 
         # status card: dot + status, detail, Start/Stop
         card = tk.Frame(outer, bg="#f3f4f6", padx=14, pady=12, highlightthickness=1, highlightbackground="#e5e7eb")
@@ -104,6 +108,16 @@ class MainWindow:
         self.update_status()
 
     # --- pieces ---
+    def _language_box(self, parent):
+        """Language for the window, tray menu and panels. Labels are each language's own name (and "Auto / 自动"),
+        so the box can be found whatever language the window is in. Changing it rebuilds the window."""
+        names = [LANG_AUTO] + [LANG_LABEL[x] for x in LANGUAGES[1:]]
+        var = self.tk.StringVar(value=names[LANGUAGES.index(self.app.settings.language)])
+        box = self.ttk.Combobox(parent, values=names, textvariable=var, state="readonly", width=12, font=self.font)
+        box.bind("<<ComboboxSelected>>", lambda e: self.app.ov.post(
+            "call", lambda: self.app.set_language(LANGUAGES[names.index(var.get())])))
+        return box
+
     def _text_tab(self, title: str, height: int, with_frame: bool = False):
         tk, ttk = self.tk, self.ttk
         frame = ttk.Frame(self.tabs, padding=8)
@@ -135,16 +149,7 @@ class MainWindow:
             hide_saved[0] = frame.after(1500, lambda: saved.winfo_exists() and saved.configure(text=""))
 
         ttk.Label(frame, text=self.tr("language"), font=self.font).grid(row=0, column=0, sticky="w", pady=4)
-        names = [self.tr("lang_auto")] + [LANG_LABEL[x] for x in LANGUAGES[1:]]
-        lang_var = tk.StringVar(value=names[LANGUAGES.index(s.language)])
-        box = ttk.Combobox(frame, values=names, textvariable=lang_var, state="readonly", width=24, font=self.font)
-        box.grid(row=0, column=1, sticky="w", pady=4)
-
-        def on_lang(_e=None):
-            s.language = LANGUAGES[names.index(lang_var.get())]
-            changed()
-
-        box.bind("<<ComboboxSelected>>", on_lang)
+        self._language_box(frame).grid(row=0, column=1, sticky="w", pady=4)
         row = 1
 
         def check(key: str, attr: str):
@@ -277,6 +282,10 @@ class MainWindow:
         """The window's X: hide to the tray, and say where hexplan went (once)."""
         self.win.withdraw()
         self.app.hidden_to_tray()
+
+    def place(self) -> tuple[str, int, bool]:
+        """(geometry, selected tab, visible): to rebuild the window where it was."""
+        return self.win.geometry(), self.tabs.index(self.tabs.select()), self.visible()
 
     def visible(self) -> bool:
         return self.win.winfo_exists() and self.win.state() not in ("withdrawn", "iconic")

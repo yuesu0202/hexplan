@@ -27,8 +27,10 @@ from . import i18n
 
 EN, HANS, HANT = i18n.EN, i18n.HANS, i18n.HANT
 APP_ID = "hexplan"
-MUTEX = "Local\\hexplan-app-single-instance"
-SHOW_EVENT = "Local\\hexplan-app-show-window"   # a second start sets it: the running copy shows its window
+# HEXPLAN_INSTANCE gives a test copy its own names, so it never talks to the copy the player is using.
+_INSTANCE = os.environ.get("HEXPLAN_INSTANCE", "")
+MUTEX = "Local\\hexplan-app-single-instance" + _INSTANCE
+SHOW_EVENT = "Local\\hexplan-app-show-window" + _INSTANCE   # a second start sets it: the running copy shows it
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 MINIMIZED = "--minimized"                       # start in the tray only (Start with Windows uses it)
 RETRY_S = 60                                    # a failed first download is retried this often
@@ -84,8 +86,7 @@ T = {
     "already": {EN: "hexplan is already running (see the tray icon).", HANS: "hexplan 已在运行（见任务栏右下角图标）。",
                 HANT: "hexplan 已在執行（見工作列右下角圖示）。"},
     # settings tab
-    "language": {EN: "Panel language", HANS: "面板语言", HANT: "面板語言"},
-    "lang_auto": {EN: "Same as the game client", HANS: "跟随游戏客户端", HANT: "跟隨遊戲用戶端"},
+    "language": {EN: "Language (window and panels)", HANS: "语言（窗口和面板）", HANT: "語言（視窗和面板）"},
     "numbers": {EN: "Show win-rate numbers instead of tiers", HANS: "显示胜率数字（而不是评级）",
                 HANT: "顯示勝率數字（而非評級）"},
     "item_panel": {EN: "Item panel while you can buy (dead or at the start)", HANS: "可购买时显示出装面板（阵亡或开局）",
@@ -390,6 +391,32 @@ class App:
         self.settings.save(self.settings_path)
         self.apply()
 
+    def set_language(self, code: str) -> None:
+        """Tk thread. Window, tray menu and panels switch now. Auto: the window follows Windows' language, the
+        panels follow the game client."""
+        if code == self.settings.language:
+            return
+        self.settings.language = code
+        self.save()
+        self.lg = ui_lang(self.settings)
+        self.status = self.status_view()[0]
+        if self.tray is not None:
+            try:
+                self.tray.update_menu()
+            except Exception:
+                pass
+        if self.window is not None and self.window.win.winfo_exists():
+            geometry, tab, shown = self.window.place()
+            self.window.win.destroy()
+            from .window import MainWindow
+
+            self.window = MainWindow(self)
+            self.window.win.geometry(geometry)
+            if shown:
+                self.window.show(tab)
+            else:
+                self.window.win.withdraw()
+
     # --- window (Tk thread) ---
     def _set_icon(self, win) -> None:
         try:
@@ -434,19 +461,18 @@ class App:
 
         from .icon import image
 
-        lg = self.lg
         item = pystray.MenuItem
-        menu = pystray.Menu(
+        menu = pystray.Menu(                       # texts are functions: they follow a language change
             item(lambda i: self.status, None, enabled=False),
             pystray.Menu.SEPARATOR,
-            item(tr("open", lg), lambda: self.ov.post("call", self.show_window), default=True),
-            item(lambda i: tr("stop", lg) if self.enabled else tr("start", lg), lambda: self.toggle()),
-            item(tr("folder", lg), lambda: self.open_folder()),
-            item(lambda i: tr("new_version", lg, v=self.release["version"]) if self.release else "",
+            item(lambda i: tr("open", self.lg), lambda: self.ov.post("call", self.show_window), default=True),
+            item(lambda i: tr("stop" if self.enabled else "start", self.lg), lambda: self.toggle()),
+            item(lambda i: tr("folder", self.lg), lambda: self.open_folder()),
+            item(lambda i: tr("new_version", self.lg, v=self.release["version"]) if self.release else "",
                  lambda: webbrowser.open(self.release["url"]) if self.release else None,
                  visible=lambda i: self.release is not None),
             pystray.Menu.SEPARATOR,
-            item(tr("quit", lg), lambda: self.quit()),
+            item(lambda i: tr("quit", self.lg), lambda: self.quit()),
         )
         return pystray.Icon(APP_ID, image(64), f"hexplan {__version__}", menu)
 
