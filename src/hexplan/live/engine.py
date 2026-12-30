@@ -40,8 +40,9 @@ class Recommender:
             self.static = ensure_augment_names(data_root / "static", self.static)
         except Exception:       # offline: English names still work
             pass
-        self.locale = "en_us"   # the client's language, set from the feed's champion name or the card titles
+        self.client_locale = "en_us"   # the client's language, from the feed's champion name or the card titles
         self.forced_locale: str | None = None    # the app's language setting, when not "follow the client"
+        self.locale = "en_us"          # what the panels use: forced_locale, else client_locale
         self.am = latest_dir(data_root / "processed" / "arammeta")
         if self.am is None:
             raise RuntimeError("No arammeta data: run `python -m hexplan refresh` (or `fetch arammeta`) first.")
@@ -74,10 +75,6 @@ class Recommender:
         """Which language the card titles were in: the locale whose names equal the most reads."""
         from .match import normalize
 
-        if self.forced_locale:
-            self.locale = self.forced_locale
-            return self.locale
-
         votes = {}
         for r in reads:
             aid, text = r.get("augment_id"), normalize(r.get("text", ""))
@@ -89,22 +86,27 @@ class Recommender:
                 if normalize(names.get(aid, "")) == text:
                     votes[loc] = votes.get(loc, 0) + 1
         if votes:
-            self.locale = max(votes, key=votes.get)
-        return self.locale
+            self.client_locale = max(votes, key=votes.get)
+        return self._use_locale()
 
     def locale_from_champion(self, cid: str | None, shown_name: str) -> str:
         """The feed names the champion in the client's language (zh_MY on NA's Simplified Chinese client)."""
-        if self.forced_locale:
-            self.locale = self.forced_locale
-            return self.locale
-        if not cid or not shown_name:
-            return self.locale
-        if self.static.champions.get(cid) == shown_name:
-            self.locale = "en_us"
-        for loc, names in (self.static.champion_names or {}).items():
-            if names.get(cid) == shown_name:
-                self.locale = loc
-                break
+        if cid and shown_name:
+            if self.static.champions.get(cid) == shown_name:
+                self.client_locale = "en_us"
+            for loc, names in (self.static.champion_names or {}).items():
+                if names.get(cid) == shown_name:
+                    self.client_locale = loc
+                    break
+        return self._use_locale()
+
+    def set_forced_locale(self, loc: str | None) -> str:
+        """The app's language setting: a locale, or None to follow the client again."""
+        self.forced_locale = loc or None
+        return self._use_locale()
+
+    def _use_locale(self) -> str:
+        self.locale = self.forced_locale or self.client_locale
         return self.locale
 
     def display_name(self, aid: str | None) -> str:

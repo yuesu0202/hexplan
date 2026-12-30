@@ -380,9 +380,10 @@ class App:
             self.loop.show_numbers = s.show_numbers
             self.loop.save_frames = s.save_frames
             self.loop.item_panel = s.item_panel
-            self.loop.rec.forced_locale = None if s.language == "auto" else s.language
-            if self.loop.rec.forced_locale:
-                self.loop.rec.locale = self.loop.rec.forced_locale
+            before = self.loop.rec.locale
+            self.loop.rec.set_forced_locale(None if s.language == "auto" else s.language)
+            if self.loop.rec.locale != before:
+                self.loop.relocalize()                 # redraw a panel that is up in the new language
         self.ov.post("call", lambda: self.ov.set_alpha(s.opacity))
         if self.window is not None:
             self.ov.post("call", self.window.update_status)

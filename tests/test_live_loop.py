@@ -334,3 +334,30 @@ def test_item_panel_while_you_can_buy(tmp_path):
     screen.offer = ("1", "2", "3", "4")                        # an offer while dead takes the panel
     _run(loop, clock, 26)
     assert posts[-1] == ("show", None)
+
+
+def test_language_change_redraws_the_offer_panel_once_without_logging_it_again(tmp_path):
+    clock, screen, rec = Clock(), Screen(), Rec()
+    posts = []
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    post=lambda *m: posts.append(m[0]), echo=lambda s: None, feed=Feed(clock), grabber=screen,
+                    window_fn=lambda: WIN, foreground_fn=lambda w: True, mouse=Mouse(), clock=clock)
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 2)
+    assert posts == ["show"] and len(rec.calls) == 1
+    loop.relocalize()                                        # the app's language box changed
+    _run(loop, clock, 3)
+    assert posts == ["show", "show"] and len(rec.calls) == 2   # drawn again, once
+    _run(loop, clock, 5)
+    assert posts == ["show", "show"]
+    offers = [l for l in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines() if '"offer"' in l]
+    assert len(offers) == 1
+
+
+def test_language_setting_and_client_language_are_kept_apart():
+    from hexplan.live.engine import Recommender
+
+    r = Recommender.__new__(Recommender)
+    r.client_locale, r.forced_locale, r.locale = "zh_my", None, "zh_my"
+    assert r.set_forced_locale("en_us") == "en_us"           # the setting wins
+    assert r.set_forced_locale(None) == "zh_my"              # Auto: back to the client's language

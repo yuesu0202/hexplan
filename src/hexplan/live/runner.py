@@ -209,6 +209,7 @@ class LiveLoop:
         self.hidden = True
         self.hidden_at = -1e9
         self.after_until: float | None = None
+        self.redraw = False                # relocalize(): paint the offer panel again, without logging it again
         self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
         self.shop_key = None
@@ -300,6 +301,12 @@ class LiveLoop:
                 self.session.on_click(idx)
                 self._hide()             # picked (or rerolled: the overlay comes back when the card changes)
 
+    def relocalize(self) -> None:
+        """The language setting changed: the panel that is up is drawn again in the new language on the next
+        tick (the offer panel, or the item panel)."""
+        self.redraw = True
+        self.shown, self.shop_key = None, None
+
     def _hide(self) -> None:
         if not self.hidden:
             self.post("hide")
@@ -328,6 +335,7 @@ class LiveLoop:
             if self.hidden and self.card and now - self.hidden_at > RESHOW_S:
                 self._show(self.card, win)       # the click wasn't a pick: the offer is still up
             return
+        quiet, self.redraw = self.redraw and not changed, False     # same offer, new language: don't log again
         self.shown = offer.ids
         self.shop_on, self.shop_key = False, None          # the offer panel replaces the item panel
         cid = self.champion or (st.champion_id if st else None)
@@ -349,6 +357,8 @@ class LiveLoop:
         card["cards_right"] = self.layout.boxes(win.width, win.height, count)[-1][2] + int(0.02 * win.height)
         self.card = card
         self._show(card, win)
+        if quiet:
+            return
         self.echo(format_text(card))
         self.log.event("offer", champion_id=cid, round=offer.round, round_estimated=offer.estimated,
                        rerolls=offer.rerolls, offered=list(offer.ids), reads=[r["text"] for r in reads],
