@@ -23,7 +23,9 @@ ACTIVITY_MAX = 400                                      # lines kept in the Acti
 
 
 class MainWindow:
-    def __init__(self, app):
+    def __init__(self, app, reuse=None):
+        """reuse: an existing window to redraw in place (a language change), so it keeps its position and its
+        place in front of other windows."""
         import tkinter as tk
         from tkinter import ttk
 
@@ -36,7 +38,10 @@ class MainWindow:
         self.bold = (self.font[0], 10, "bold")
         self.small = (self.font[0], 9)
 
-        win = self.win = tk.Toplevel(app.ov.root)
+        if reuse is not None:
+            for child in reuse.winfo_children():
+                child.destroy()
+        win = self.win = reuse if reuse is not None else tk.Toplevel(app.ov.root)
         win.title(f"hexplan {__version__}")
         win.minsize(480, 520)
         win.protocol("WM_DELETE_WINDOW", self.close)

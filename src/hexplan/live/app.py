@@ -406,16 +406,11 @@ class App:
             except Exception:
                 pass
         if self.window is not None and self.window.win.winfo_exists():
-            geometry, tab, shown = self.window.place()
-            self.window.win.destroy()
             from .window import MainWindow
 
-            self.window = MainWindow(self)
-            self.window.win.geometry(geometry)
-            if shown:
-                self.window.show(tab)
-            else:
-                self.window.win.withdraw()
+            _, tab, _ = self.window.place()
+            self.window = MainWindow(self, reuse=self.window.win)     # same window, redrawn in place
+            self.window.tabs.select(tab)
 
     # --- window (Tk thread) ---
     def _set_icon(self, win) -> None:
