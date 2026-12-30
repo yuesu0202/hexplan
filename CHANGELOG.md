@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased, first app build)
+## 0.5.0 (2026-12-29, first app build)
 
 The first version as a Windows app: hexplan.exe, with no Python, uv or Git needed.
 

@@ -276,25 +276,20 @@ class App:
         self._settings_win = win
         win.title(tr("title", lg))
         win.resizable(False, False)
-        try:
-            from PIL import ImageTk
-
-            from .icon import image
-
-            self._icon_img = ImageTk.PhotoImage(image(64))
-            win.iconphoto(False, self._icon_img)
-        except Exception:
-            pass
+        self._set_icon(win)
         font = ("Microsoft YaHei UI", 10) if lg != EN else ("Segoe UI", 10)
         frame = ttk.Frame(win, padding=16)
         frame.pack(fill="both", expand=True)
         saved = ttk.Label(frame, text="", foreground="#16a34a", font=font)
         s = self.settings
+        hide_saved = [None]
 
         def changed():
             self.save()
             saved.configure(text=tr("saved", lg))
-            win.after(1500, lambda: saved.winfo_exists() and saved.configure(text=""))
+            if hide_saved[0] is not None:               # a newer change restarts the timer
+                win.after_cancel(hide_saved[0])
+            hide_saved[0] = win.after(1500, lambda: saved.winfo_exists() and saved.configure(text=""))
 
         ttk.Label(frame, text=tr("language", lg), font=font).grid(row=0, column=0, sticky="w", pady=4)
         names = [tr("lang_auto", lg)] + [LANG_LABEL[x] for x in LANGUAGES[1:]]
@@ -397,6 +392,18 @@ class App:
         win.lift()
         win.focus_force()
 
+    def _set_icon(self, win) -> None:
+        try:
+            from PIL import ImageTk
+
+            from .icon import image
+
+            if getattr(self, "_icon_img", None) is None:
+                self._icon_img = ImageTk.PhotoImage(image(64))
+            win.iconphoto(False, self._icon_img)
+        except Exception:
+            pass
+
     def open_report(self) -> None:
         """Tk thread."""
         import tkinter as tk
@@ -408,8 +415,16 @@ class App:
         win = tk.Toplevel(self.ov.root)
         self._report_win = win
         win.title(tr("report_title", self.lg))
+        self._set_icon(win)
         text = tk.Text(win, width=110, height=24, font=("Consolas", 10), wrap="none")
-        text.pack(fill="both", expand=True)
+        down = tk.Scrollbar(win, orient="vertical", command=text.yview)
+        across = tk.Scrollbar(win, orient="horizontal", command=text.xview)
+        text.configure(yscrollcommand=down.set, xscrollcommand=across.set)
+        text.grid(row=0, column=0, sticky="nsew")
+        down.grid(row=0, column=1, sticky="ns")
+        across.grid(row=1, column=0, sticky="ew")
+        win.rowconfigure(0, weight=1)
+        win.columnconfigure(0, weight=1)
         try:
             body = report(self.data_root / "live" / "log.jsonl", self.data_root)
         except Exception as e:

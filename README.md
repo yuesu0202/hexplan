@@ -17,8 +17,9 @@ Windows 10/11, 64-bit.
    it anywhere.
 2. In League, set **Video > Window Mode** to **Borderless** (or Windowed). Exclusive fullscreen hides other
    windows.
-3. Run **hexplan.exe**. The first start downloads the statistics (a few minutes). hexplan then sits in the tray,
-   next to the clock, and waits for a game.
+3. Run **hexplan.exe**. The first start downloads the statistics (a few minutes). hexplan then sits in the tray
+   and waits for a game. Windows 11 puts new tray icons behind the **^** arrow next to the clock; drag the
+   hexplan icon onto the taskbar to keep it in sight.
 
 If Windows says "Windows protected your PC", click **More info** and then **Run anyway**. The app isn't
 code-signed, which costs money every year; the source is all here and the zip is built by GitHub Actions from it.
