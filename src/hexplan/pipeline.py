@@ -22,7 +22,9 @@ CATEGORY_FILE = "category.json"
 
 
 def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = None, out: Path | None = None,
-            log=print) -> dict:
+            log=print, old_api: Path | None = None) -> dict:
+    """old_api: the previous patch's snapshot already downloaded (arammeta_http.snapshot); else it is read from
+    the git clone at old_commit."""
     from .static import load_static, download_static
 
     new_dir = latest_dir(data / "processed" / "arammeta")
@@ -35,8 +37,11 @@ def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = Non
     results = {"shrinkage": asdict(new.shrink), "new_patch": new_dir.name}
     old = None
     if old_commit:
-        repo = data / "sources" / "arammeta-repo"
-        api = arammeta.snapshot(repo, old_commit, data / "sources" / f"arammeta-{old_commit[:10]}")
+        if old_api is not None:
+            api = old_api
+        else:
+            repo = data / "sources" / "arammeta-repo"
+            api = arammeta.snapshot(repo, old_commit, data / "sources" / f"arammeta-{old_commit[:10]}")
         man = arammeta.build_tables(api, data / "processed" / "arammeta", commit=old_commit)
         old = Model.load(data / "processed" / "arammeta" / man["patch"], calibrated=False)
         results["old_patch"] = man["patch"]
@@ -96,13 +101,23 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
     from .sources import tencent as tc
     from .static import download_static
 
+    import shutil
+
+    from .sources import arammeta_http
+
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     before = latest_dir(data / "processed" / "arammeta")
     static = download_static(data / "static")
     log(f"static: Data Dragon {static.version}, {len(static.augments)} augments")
+    use_git = shutil.which("git") is not None        # the packaged app can't count on Git: HTTPS instead
     repo = data / "sources" / "arammeta-repo"
-    commit = arammeta.sync_repo(repo)
-    man = arammeta.build_tables(repo / "docs" / "api", data / "processed" / "arammeta", commit)
+    if use_git:
+        commit = arammeta.sync_repo(repo)
+        api_dir = repo / "docs" / "api"
+    else:
+        api_dir = data / "sources" / "arammeta-api"
+        commit = arammeta_http.fetch(api_dir)
+    man = arammeta.build_tables(api_dir, data / "processed" / "arammeta", commit)
     log(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}")
     am_man = fetch_arammayhem(data, static)
     log(f"arammayhem: {am_man['rows']['combos']} curated combos ({am_man['release']})")
@@ -112,12 +127,18 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
         raw, failed = tc.fetch_all(sorted(static.champions, key=int), data / "sources" / "tencent" / today_cn)
         tc_man = tc.build_tables(raw, data / "processed" / "tencent", failed)
         log(f"tencent: stats date {tc_man['stat_date']}, {tc_man['champions']} champions")
-    prev = arammeta.previous_patch_commit(repo, man["patch"])
+    old_api = None
+    if use_git:
+        prev = arammeta.previous_patch_commit(repo, man["patch"])
+    else:
+        prev = arammeta_http.previous_patch_commit(man["patch"])
+        if prev:
+            old_api = arammeta_http.snapshot(prev[0], data / "sources" / f"arammeta-{prev[0][:10]}")
     if prev:
         log(f"previous patch {prev[1]}: last arammeta snapshot {prev[0][:10]}")
     else:
         log("previous patch: not found in the fetched history; skipping replication and calibration")
-    results = analyze(data, old_commit=prev[0] if prev else None, cn_dir=cn_dir, out=out, log=log)
+    results = analyze(data, old_commit=prev[0] if prev else None, cn_dir=cn_dir, out=out, log=log, old_api=old_api)
     entry = {"started": started, "patch": man["patch"], "commit": commit, "games": man["games"],
              "new_patch": bool(before is None or before.name != man["patch"]),
              "previous": {"patch": prev[1], "commit": prev[0]} if prev else None,

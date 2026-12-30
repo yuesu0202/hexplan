@@ -178,8 +178,20 @@ def _live(args) -> int:
         return 2
 
 
+def _app(args) -> int:
+    try:
+        from .live import app
+    except ImportError as e:
+        print(f"hexplan app needs the live extra ({e.name} is missing): uv sync --extra live", file=sys.stderr)
+        return 2
+    return app.main(args.data)
+
+
 def main(argv: list[str] | None = None) -> int:
+    from . import __version__
+
     parser = argparse.ArgumentParser(prog="hexplan")
+    parser.add_argument("--version", action="version", version=f"hexplan {__version__}")
     parser.add_argument("--data", type=config.Path, default=config.DATA_DIR, help="data directory (default: data)")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -216,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     an.add_argument("--cn-dir", type=config.Path, help="aramhex lolhex/data/bundled folder, for TW vs CN")
     an.add_argument("--out", type=config.Path, help="also write the report here, e.g. docs/FINDINGS.md")
 
+    sub.add_parser("app", help="the desktop app: tray icon, settings, the in-game panels (no console)")
     lv = sub.add_parser("live", help="during a game: read the augment cards off the screen and show the pick")
     lv.add_argument("--image", nargs="+", type=config.Path, help="test on screenshots instead of the live game")
     lv.add_argument("--champion", help="champion (for --image, or if the game's local data feed doesn't answer)")
@@ -236,5 +249,5 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     return {"static": _static, "probe": _probe, "diagnose": _diagnose, "fetch": _fetch,
-            "show": _show, "recommend": _recommend, "analyze": _analyze,
+            "show": _show, "recommend": _recommend, "analyze": _analyze, "app": _app,
             "refresh": _refresh, "live": _live}[args.command](args)

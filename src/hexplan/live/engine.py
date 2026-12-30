@@ -41,6 +41,7 @@ class Recommender:
         except Exception:       # offline: English names still work
             pass
         self.locale = "en_us"   # the client's language, set from the feed's champion name or the card titles
+        self.forced_locale: str | None = None    # the app's language setting, when not "follow the client"
         self.am = latest_dir(data_root / "processed" / "arammeta")
         if self.am is None:
             raise RuntimeError("No arammeta data: run `python -m hexplan refresh` (or `fetch arammeta`) first.")
@@ -73,6 +74,10 @@ class Recommender:
         """Which language the card titles were in: the locale whose names equal the most reads."""
         from .match import normalize
 
+        if self.forced_locale:
+            self.locale = self.forced_locale
+            return self.locale
+
         votes = {}
         for r in reads:
             aid, text = r.get("augment_id"), normalize(r.get("text", ""))
@@ -89,6 +94,9 @@ class Recommender:
 
     def locale_from_champion(self, cid: str | None, shown_name: str) -> str:
         """The feed names the champion in the client's language (zh_MY on NA's Simplified Chinese client)."""
+        if self.forced_locale:
+            self.locale = self.forced_locale
+            return self.locale
         if not cid or not shown_name:
             return self.locale
         if self.static.champions.get(cid) == shown_name:

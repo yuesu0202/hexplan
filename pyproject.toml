@@ -1,6 +1,6 @@
 [project]
 name = "hexplan"
-version = "0.1.0"
+version = "0.5.0"
 description = "Research: context-aware augment, item and skill-order recommendations for League of Legends ARAM: Mayhem"
 readme = "README.md"
 license = "MIT"
@@ -14,9 +14,11 @@ live = [
     "numpy>=2",
     "onnxruntime>=1.20",
     "pillow>=11",
+    "pystray>=0.19",
     "rapidfuzz>=3",
     "rapidocr>=3.4",
 ]
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 hexplan = "hexplan.cli:main"

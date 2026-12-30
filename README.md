@@ -1,168 +1,183 @@
 # hexplan
 
-Research project: recommend ARAM: Mayhem augments **together with the plan they imply** (items to build, which
-ability to max), using the champion, the augments already held and the items so far, instead of each augment's win
-rate on its own.
+[![tests](https://github.com/yuesu0202/hexplan/actions/workflows/tests.yml/badge.svg)](https://github.com/yuesu0202/hexplan/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Design and plan: [docs/DESIGN.md](docs/DESIGN.md).
+**An augment and item helper for League of Legends ARAM: Mayhem.** When the augment cards appear, hexplan
+recommends a card, explains why, and shows the items and skill order that go with it. While you can buy, it shows
+what to build next for your augments and this game's enemy team.
 
-Status: the Riot API does not serve Mayhem matches (Riot keeps them private), so hexplan works from public aggregate
-statistics: [arammeta](https://arammeta.com/) (TW server) for augments and items, and Tencent's official per-champion
-statistics (Chinese server) for skill order. See DESIGN.md section 3.
+[简体中文说明](README.zh-CN.md)
 
-## Quick start: the in-game helper (Windows)
+## Download
 
-1. Install [uv](https://docs.astral.sh/uv/) and [Git](https://git-scm.com/), then clone this repo.
-2. In League, set **Video > Window Mode** to **Borderless** (or Windowed).
-3. Double-click **`hexplan-live.cmd`** before or during a game. The first run installs the packages and downloads
-   the statistics (a few minutes); later runs refresh them only when a new patch is out.
-4. Play. When the augment cards appear, a small panel opens right of the cards:
+Windows 10/11, 64-bit.
 
-   ```
-   Ahri · round 2
-   Pick card 2: Eureka
-   1  Mystic Punch  ·  weak
-   2  Eureka  ·  strong
-   3  Infinite Recursion  ·  strong
-   Near tie with Infinite Recursion; Eureka fits this champion and its items better.
-   · Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap
-   · Skills: max Q>E>W, order QWEQQRQEQEREEWW
-   Data: AramMeta
-   ```
+1. Download `hexplan-<version>-win64.zip` from [Releases](https://github.com/yuesu0202/hexplan/releases) and unzip
+   it anywhere.
+2. In League, set **Video > Window Mode** to **Borderless** (or Windowed). Exclusive fullscreen hides other
+   windows.
+3. Run **hexplan.exe**. The first start downloads the statistics (a few minutes). hexplan then sits in the tray,
+   next to the clock, and waits for a game.
 
-   It never takes focus from the game. Drag it to move it; right-click to hide it. Clicking a card hides it.
-   The panel follows your client's language: English, Simplified Chinese (NA's 简体中文 = zh_MY, or zh_CN) or
-   Traditional Chinese (zh_TW), for its labels, tiers, reasons, augment, champion and item names.
+If Windows says "Windows protected your PC", click **More info** and then **Run anyway**. The app isn't
+code-signed, which costs money every year; the source is all here and the zip is built by GitHub Actions from it.
 
-   While you can buy (at the start, while dead and for a few seconds after respawning), an item panel shows
-   instead. It lists the next items for what you hold and the augments you took, and lines for this enemy team:
+## What it does
 
-   ```
-   Ashe · Items
-   · Finish the core (Crit / AS / on-hit): Runaan's Hurricane, then Bloodthirster or Infinity Edge
-   · Enemy tanks (Malphite, Sion, Ornn): Blade of The Ruined King or Lord Dominik's Regards
-   · Enemy damage mostly physical (4 of 5): armor, not magic resist (Death's Dance or Plated Steelcaps)
-   ```
+**Augment cards.** A panel opens beside the cards:
 
-   The enemy lines are rules (armor vs magic resist, penetration or health-based damage against tanks, Grievous
-   Wounds against healing), worked out from the enemies' champions and the items they hold. They are not measured
-   results: public data has no item win rates by enemy team.
-5. Close the console window to stop. `uv run python -m hexplan live --report` lists the games it logged, your
-   picks and how often you followed the recommendation.
+```
+Ahri · round 2
+Pick card 2: Eureka
+1  Mystic Punch  ·  weak
+2  Eureka  ·  strong
+3  Infinite Recursion  ·  strong
+Near tie with Infinite Recursion; Eureka fits this champion and its items better.
+· Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap
+· Skills: max Q>E>W, order QWEQQRQEQEREEWW
+Data: AramMeta
+```
 
-Start it before the first augment offer if you can: it counts offers to know the pick round (started later, it
-estimates the round from your level). Options: `--show-numbers` (win-rate points instead of tier words),
-`--no-overlay` (console only), `--save-frames` (save card images for debugging).
+- A recommendation for **this pick round**. Mayhem offers augments at levels 3, 7, 11 and 15, and some augments
+  are good early and weak late, or the other way round.
+- **Items for each augment**: an augment that upgrades an item or needs a quest item says so on its card. After
+  you pick, a "Picked: X" panel shows that augment's plan.
+- **Item builds ranked by win rate**, not by how often they're played. When a champion's most popular build wins
+  clearly less, it says so (Ashe's AP build wins about 6.6 points less than crit).
 
-hexplan live reads screen pixels and Riot's local Live Client Data API only: no game memory, no injection, no
-simulated input. It is a personal research tool, not registered with Riot. Riot asks developers not to publish
-Mayhem win rates and prefers tools that highlight decisions and leave them to the player, which is why the panel
-shows tiers and a suggestion rather than numbers by default. Check Riot's third-party policies before sharing it
-as a product.
+**While you can buy** (at the start, while dead, and for a few seconds after respawning), an item panel:
 
-## Setup (development)
+```
+Ashe · Items
+· Finish the core (Crit / AS / on-hit): Runaan's Hurricane, then Bloodthirster or Infinity Edge
+· Enemy tanks (Malphite, Sion, Ornn): Blade of The Ruined King or Lord Dominik's Regards
+· Enemy damage mostly physical (4 of 5): armor, not magic resist (Death's Dance or Plated Steelcaps)
+```
+
+The enemy lines are rules worked out from the enemies' champions and the items they hold:
+- armor or magic resist, depending on the enemy team's damage;
+- penetration or damage based on health against tanks;
+- Grievous Wounds against healing.
+
+They aren't measured win rates, because no public data has item win rates by enemy team.
+
+**The app.** Tray menu: status, **Settings**, **My games** (your picks and results, logged on this computer),
+**Open data folder**, and **Quit**. Settings save as soon as you change them:
+- panel language: follows the game client, or English / 简体中文 / 繁體中文;
+- win-rate numbers instead of tiers;
+- the item panel;
+- panel opacity;
+- troubleshooting screenshots;
+- update checks;
+- start with Windows.
+
+The panel never takes focus from the game. Drag it to move it; right-click to hide it.
+
+## FAQ
+
+**The panel doesn't appear.** Use Borderless or Windowed mode. hexplan reads the card titles from the screen, so
+the cards must be visible and not covered. If it still misses them, turn on *Save card screenshots* in Settings,
+play a game, and open an issue with the images from the data folder (they show only the card area).
+
+**Can I get banned?** hexplan reads screen pixels and the Live Client Data API that Riot provides on your own
+computer for tools like this. It does not read game memory, inject code or send input. It is not endorsed by Riot,
+and Riot's policies decide what is allowed, so use it at your own judgement. The panel shows tiers and a
+suggestion, and leaves the choice to you.
+
+**My antivirus flags it.** Unsigned Python apps packed with PyInstaller sometimes get false positives. You can
+check the source and the GitHub Actions build that made the zip, or run it from source (see below).
+
+**How often do the statistics update?** Each start checks for a new patch and refreshes then (a few minutes).
+*Settings > Update statistics* does it by hand.
+
+**What do strong / good / average / weak mean?** How much more often the champion wins with that augment than
+its average, for that pick round, after correcting for small samples. *Settings > Show win-rate numbers* shows
+the points.
+
+**Which servers and languages?** The statistics are from the Taiwan server (AramMeta), with skill orders from
+the Chinese server. The panel reads English, Simplified Chinese (NA's 简体中文 client, zh_MY, or zh_CN) and
+Traditional Chinese card titles.
+
+**How do I uninstall?** Quit from the tray, then delete the unzipped folder and `%LOCALAPPDATA%\hexplan`. If you
+turned on *Start with Windows*, turn it off first.
+
+## Privacy
+
+Everything stays on your computer: there's no account, no analytics and no uploads. The network is used only to
+download the statistics and to check GitHub for a new version. Details: [PRIVACY.md](PRIVACY.md).
+
+## Data and credits
+
+- Augment and item statistics: **Data: [AramMeta](https://arammeta.com/?ref=hexplan)**
+  ([github.com/Lanternko/ARAM-Mayhem-Database](https://github.com/Lanternko/ARAM-Mayhem-Database)), used as input
+  under its data use terms. hexplan downloads its published JSON from GitHub, not from arammeta.com. AramMeta does
+  not endorse this project.
+- Curated combos: **[Data: arammayhem.com](https://arammayhem.com/data/)** (CC BY 4.0).
+- Skill order: Tencent's public League statistics (101.qq.com).
+- Augment names and descriptions: [CommunityDragon](https://www.communitydragon.org/). Items and champions: Riot
+  Data Dragon.
+- Screen reading: [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0) with PaddleOCR models.
+- The idea builds on [aramhex](https://github.com/czgreat/aramhex) (MIT), which scores Mayhem augments by
+  per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`, and the
+  default card-title positions come from its `lolhex/vision/detector.py`.
+
+hexplan does not republish these tables. It downloads them on your computer and shows recommendations, with tiers
+instead of numbers by default, because Riot asks developers not to publish Mayhem win rates.
+
+## Run from source
 
 Python 3.11+ and [uv](https://docs.astral.sh/uv/):
 
 ```
-uv sync --extra dev            # add --extra live for `hexplan live` (screen reading: RapidOCR, mss, OpenCV)
+uv sync --extra live --extra dev
+uv run python -m hexplan app        # the tray app, data in ./data
 uv run pytest
 ```
 
-## Commands
+Or double-click `hexplan-live.cmd` for the console version (`hexplan live`), which also takes `--save-frames`,
+`--show-numbers` and `--report`.
+
+Build the Windows app: `uv sync --extra live --extra build`, then `uv run python packaging/build.py`. This gives
+`dist/hexplan/hexplan.exe` and the portable zip, and checks the exe with `--selftest`.
+
+Release: add the version to `CHANGELOG.md` and `pyproject.toml` / `src/hexplan/__init__.py`, then push a tag
+`vX.Y.Z`. GitHub Actions runs the tests, builds the zip and creates a **draft** release for review.
+
+### Commands
 
 ```
-# Champions, items, augments and the Mayhem queue id. No key needed.
-uv run python -m hexplan static
-
-# Once per patch: static data, every source, previous-patch lookup, analysis, calibration, docs/FINDINGS.md,
-# and one line in data/refresh-log.jsonl. --skip-tencent skips the 173 Tencent requests.
-uv run python -m hexplan refresh --cn-dir ..\aramhex\lolhex\data\bundled
-
-# Public Mayhem statistics -> CSV tables in data/processed/<source>/<patch or date>/. No key needed.
-uv run python -m hexplan fetch all          # or: fetch arammeta / fetch arammayhem / fetch tencent
-
-# What the data says about one champion: augments by pick round, item groups, skill order.
-uv run python -m hexplan show Ahri
-
-# Rank the offered augments (optionally for a pick round 1-4) and show the plan for the pick. --items and --held
-# add how each augment fits your build and the augments you hold (hypotheses, labelled as such).
+uv run python -m hexplan refresh             # once per patch: all sources, analysis, docs/FINDINGS.md
+uv run python -m hexplan show Ahri           # what the data says about one champion
 uv run python -m hexplan recommend Ahri --round 2 --offered "Wooglet's Witchcap" "Infinite Recursion" Eureka
-uv run python -m hexplan recommend Ahri --round 3 --offered Eureka "Mystic Punch" --items "Rabadon's Deathcap" --held "Infinite Recursion"
-
-# During a game, no typing: reads the three augment cards off the screen (OCR), your champion and items from Riot's
-# local in-game feed, and shows the pick and its plan in a small window beside the cards. Needs the live extra
-# (uv sync --extra live) and the game in borderless or windowed mode. English and Chinese clients.
-uv run python -m hexplan live
-uv run python -m hexplan live --no-overlay             # print to the console instead
-uv run python -m hexplan live --image shot1.png shot2.png --champion Ahri --round 2   # test on screenshots
-
-# The analysis step of refresh on its own: replication across patches, round calibration, category fit, curated
-# combos, TW vs CN. 0a87e1e2b = last arammeta snapshot of patch 16.23 (refresh finds it by itself).
-uv run python -m hexplan analyze --old-commit 0a87e1e2b --cn-dir ..\aramhex\lolhex\data\bundled --out docs/FINDINGS.md
-
-# Riot API checks (need a key): what match-v5 returns, and whether it serves your Mayhem games.
-uv run python -m hexplan probe --riot-id "YourName#TAG" --platform na1 --matches 5
-uv run python -m hexplan diagnose           # League client must be open
+uv run python -m hexplan recommend Ashe --offered Salvation "Heavy Is The Crown" --enemies Malphite Sion Ornn Jinx Soraka
+uv run python -m hexplan live --image shot.png --champion Ahri   # test the card reader on a screenshot
+uv run python -m hexplan live --report       # your logged games
+uv run python -m hexplan probe --riot-id "Name#TAG" --platform na1   # Riot API checks: need RIOT_API_KEY in .env
 ```
 
-Everything goes to `data/` (gitignored).
+Everything goes to `data/` (gitignored). Raw match data and game-data samples contain other players' Riot IDs:
+keep them there, and don't publish them.
 
 | Source | Fetched how | Tables |
 |---|---|---|
-| arammeta (TW) | one shallow, sparse `git clone` of its GitHub repo (no load on arammeta.com) | `champions`, `champion_augments` (with round 1-4 splits), `champion_items`, `item_groups` |
-| arammeta (TW) | same clone: Riot's augment groups (`augment-pools.json`) | `augment_pools`, `pool_weights`, `augment_descriptions` |
-| Tencent (CN) | one request per champion, one at a time, cached per day | `skill_orders`, `skill_sequences`, `core_builds`, `items`, `augments` |
-| arammayhem.com | two requests per refresh, cached per data release | `combos` (editorial combos with tags such as god / strong / trap; not measured) |
-| CommunityDragon, Data Dragon | `static`: string table (augment descriptions), item stats, champion classes and ability text | `data/static/static.json` |
+| arammeta (TW) | a shallow, sparse `git clone` of its GitHub repo, or the same files over HTTPS without Git | `champions`, `champion_augments` (rounds 1-4), `champion_items`, `item_groups`, `augment_pools` |
+| Tencent (CN) | one request per champion, one at a time, cached per day | `skill_orders`, `skill_sequences`, `core_builds` |
+| arammayhem.com | two requests per refresh | `combos` (editorial, not measured) |
+| CommunityDragon, Data Dragon | string table, item stats, champion classes and ability text | `data/static/static.json` |
 
-The tables are for research use. Don't republish arammeta or Tencent tables: arammeta's terms forbid republishing
-raw tables, Tencent publishes no license, and Riot asks developers not to publish Mayhem win rates. arammayhem.com's
-data is CC BY 4.0.
+## Research
 
-## Getting a Riot API key
+hexplan started as a research project on recommending augments **together with the plan they imply**, instead of
+each augment's win rate on its own. The Riot API doesn't serve Mayhem matches, so it works from public aggregate
+statistics. Method, sources and decisions: [docs/DESIGN.md](docs/DESIGN.md). Results of the latest refresh:
+`docs/FINDINGS.md`.
 
-1. Sign in at <https://developer.riotgames.com> with your Riot account and accept the terms.
-2. Copy the **Development API Key** from the dashboard. It expires every 24 hours. Regenerate it there.
-3. `copy .env.example .env` and paste the key after `RIOT_API_KEY=`. `.env` is gitignored.
-4. For longer collection runs, register a **Personal API Key** for this research project from the same site.
+## License
 
-## How `hexplan live` works
+MIT, see [LICENSE](LICENSE). If you publish a modified build, please use a different name and icon.
 
-- **Cards:** Mayhem offers four cards (three-card offers are handled too). It grabs only the card-title boxes from the game window about three times a second and reads
-  them with RapidOCR. The game scales the cards with the window height, so the boxes are fixed in those units
-  (default positions from aramhex's calibration). If they read nothing, full text detection finds the titles and
-  the measured layout is saved to `data/live/layout.json`. Titles are matched only against Mayhem augment names,
-  in English and Chinese (zh_MY, which is the NA client's Simplified Chinese; zh_CN; zh_TW).
-- **Champion and items:** Riot's Live Client Data API (`127.0.0.1:2999`), which Riot provides for tools like
-  this. It's local and read-only. It does not list augments, so the augments you hold aren't known yet.
-- **Pick round:** counted from the offers it sees (a card reroll stays in the same round). If hexplan starts
-  mid-game, the round is unknown and the score uses all rounds.
-- **The window:** pick, scores (win-rate points against the champion's average), the reason, the item and skill
-  plan, and a clickable "Data: AramMeta" link, right of the last card. It never takes focus from the game.
-  Drag to move, right-click to hide.
-- It reads screen pixels only: no game memory, no injection, no simulated input. Logs stay in `data/live/`.
-
-## Data and privacy
-
-Raw match data includes other players' Riot IDs. Keep it in `data/` and don't publish it. Extracted records keep only
-the puuid.
-
-## Credits
-
-- Augment and item statistics: **Data: [AramMeta](https://arammeta.com/?ref=hexplan)**
-  ([github.com/Lanternko/ARAM-Mayhem-Database](https://github.com/Lanternko/ARAM-Mayhem-Database)). Used as input
-  under its data use terms. AramMeta does not endorse this project. `recommend` and `show` link each champion's
-  arammeta page with `?ref=hexplan`.
-- Curated combos: **[Data: arammayhem.com](https://arammayhem.com/data/)** (CC BY 4.0).
-- Skill order and builds: Tencent's public League statistics (101.qq.com).
-- The idea builds on [aramhex](https://github.com/czgreat/aramhex) (MIT), which scores Mayhem augments by
-  per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`, and the
-  default card-title positions for `hexplan live` come from its `lolhex/vision/detector.py`.
-- Screen reading: [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0) with PaddleOCR models.
-- Augment names and descriptions: [CommunityDragon](https://www.communitydragon.org/). Items and champions: Riot
-  Data Dragon.
-
-hexplan isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially
-involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or
-registered trademarks of Riot Games, Inc.
+hexplan is an unofficial tool, not affiliated with Riot Games or Tencent. hexplan isn't endorsed by Riot Games
+and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing
+Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot
+Games, Inc.

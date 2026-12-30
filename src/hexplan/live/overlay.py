@@ -142,6 +142,11 @@ class Overlay:
                     self._show(*msg[1:])
                 elif kind == "hide":
                     self._hide()
+                elif kind == "call":                     # run a function on the Tk thread (settings window)
+                    try:
+                        msg[1]()
+                    except Exception:
+                        pass
                 elif kind == "quit":
                     self._stopping = True
             if self._stopping or should_stop():
@@ -151,6 +156,13 @@ class Overlay:
 
         self.root.after(100, poll)
         self.root.mainloop()
+
+    def set_alpha(self, alpha: float) -> None:
+        """Panel opacity, 0.5-1 (Tk thread)."""
+        try:
+            self.root.attributes("-alpha", min(1.0, max(0.5, float(alpha))))
+        except self.tk.TclError:
+            pass
 
     def _start_drag(self, e):
         x, y = self._moved or self._shown_at

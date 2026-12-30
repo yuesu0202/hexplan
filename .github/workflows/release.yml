@@ -1,0 +1,35 @@
+name: release
+
+# Push a tag like v0.5.0 to build hexplan.exe and attach the portable zip to a DRAFT release.
+# Nothing is public until the draft is reviewed and published on GitHub.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra live --extra build --extra dev
+      - run: uv run pytest -q
+      - run: uv run python packaging/build.py
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## " v {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          echo "" >> notes.md
+          echo "Windows 10/11, 64-bit. Unzip and run hexplan.exe. See the README for the SmartScreen warning." >> notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: hexplan ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/hexplan-*-win64.zip

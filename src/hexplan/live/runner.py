@@ -212,6 +212,7 @@ class LiveLoop:
         self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
         self.shop_key = None
+        self.item_panel = True          # the app's setting: show the item panel while you can buy
         self.was_dead = False
         self.alive_until = -1e9
 
@@ -384,7 +385,7 @@ class LiveLoop:
         """The item panel while you can buy, when no offer or after-pick panel is up."""
         if self.session.current is not None or self.after_until is not None:
             return
-        if not self.can_buy(now):
+        if not self.item_panel or not self.can_buy(now):
             if self.shop_on:
                 self._hide()
                 self.shop_on, self.shop_key = False, None
@@ -524,21 +525,66 @@ def data_age_note(rec) -> str | None:
     return None
 
 
-def run(data_root: Path, overlay: bool = True, champion: str | None = None, save_frames: bool = False,
-        show_numbers: bool = False, echo=_echo) -> int:
-    from .capture import Grabber, dpi_aware, game_window, is_foreground
+def error_logger(live_dir: Path, echo=_echo):
+    """on_error callback: the traceback to data/live/errors.log, a short note at most once a minute."""
+    last = [-1e9]
+
+    def on_error(where: str, trace: str) -> None:
+        live_dir.mkdir(parents=True, exist_ok=True)
+        with (live_dir / "errors.log").open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().isoformat(timespec='seconds')} [{where}]\n{trace}\n")
+        if time.monotonic() - last[0] > 60:
+            echo(f"hexplan live: an error was logged to {live_dir / 'errors.log'}; continuing.")
+            last[0] = time.monotonic()
+
+    return on_error
+
+
+def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, save_frames: bool = False,
+               show_numbers: bool = False, mouse=None, on_error=None) -> LiveLoop:
+    """The live loop wired to the real game: feed, screen, game window, mouse. Loads the statistics (a few
+    seconds)."""
+    from .capture import Grabber, game_window, is_foreground
     from .engine import Recommender
     from .feed import Feed
-    from .mouse import MouseWatcher
     from .ocr import Reader
 
-    dpi_aware()
     rec = Recommender(data_root)
     matcher = AugmentMatcher(rec.mayhem_names())
     reader = Reader()
     live_dir = data_root / "live"
     layout_path = live_dir / "layout.json"
-    log = GameLog(live_dir)
+    echo(f"hexplan live: patch {rec.patch} statistics, {len(rec.mayhem_ids())} Mayhem augments. Waiting for a "
+         "game (borderless or windowed).")
+    note = data_age_note(rec)
+    if note:
+        echo(note)
+    return LiveLoop(rec, matcher, reader, L.load(layout_path), layout_path, GameLog(live_dir), post=post, echo=echo,
+                    champion=champion, save_frames=save_frames, show_numbers=show_numbers, feed=Feed(),
+                    grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse,
+                    on_error=on_error or error_logger(live_dir, echo))
+
+
+def run_loop(loop: LiveLoop, stop: threading.Event) -> None:
+    """Tick until stop is set; one bad frame must not end the helper."""
+    while not stop.is_set():
+        try:
+            wait = loop.tick()
+        except Exception:
+            import traceback
+
+            if loop.on_error:
+                loop.on_error("tick", traceback.format_exc())
+            wait = 1.0
+        stop.wait(wait)
+
+
+def run(data_root: Path, overlay: bool = True, champion: str | None = None, save_frames: bool = False,
+        show_numbers: bool = False, echo=_echo) -> int:
+    from .capture import dpi_aware
+    from .mouse import MouseWatcher
+
+    dpi_aware()
     stop = threading.Event()
     ui = None
     if overlay:
@@ -546,38 +592,11 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
 
         ui = Overlay()
     post = (lambda *m: ui.post(*m)) if ui else (lambda *m: None)
-    echo(f"hexplan live: patch {rec.patch} statistics, {len(rec.mayhem_ids())} Mayhem augments. Waiting for a "
-         "game (borderless or windowed). Ctrl+C to stop.")
-    note = data_age_note(rec)
-    if note:
-        echo(note)
     mouse = MouseWatcher()
-
-    last_error = [-1e9]
-
-    def on_error(where: str, trace: str) -> None:
-        with (live_dir / "errors.log").open("a", encoding="utf-8") as f:
-            f.write(f"{datetime.now().isoformat(timespec='seconds')} [{where}]\n{trace}\n")
-        if time.monotonic() - last_error[0] > 60:
-            echo(f"hexplan live: an error was logged to {live_dir / 'errors.log'}; continuing.")
-            last_error[0] = time.monotonic()
-
-    def worker():
-        loop = LiveLoop(rec, matcher, reader, L.load(layout_path), layout_path, log, post=post, echo=echo,
-                        champion=champion, save_frames=save_frames, show_numbers=show_numbers, feed=Feed(),
-                        grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse,
-                        on_error=on_error)
-        while not stop.is_set():
-            try:
-                wait = loop.tick()
-            except Exception:                      # keep going: one bad frame must not end the helper
-                import traceback
-
-                on_error("tick", traceback.format_exc())
-                wait = 1.0
-            stop.wait(wait)
-
-    t = threading.Thread(target=worker, name="hexplan-live", daemon=True)
+    loop = build_loop(data_root, post, echo, champion=champion, save_frames=save_frames, show_numbers=show_numbers,
+                      mouse=mouse)
+    echo("Ctrl+C to stop.")
+    t = threading.Thread(target=run_loop, args=(loop, stop), name="hexplan-live", daemon=True)
     t.start()
     try:
         if ui:

@@ -215,3 +215,17 @@ Original plan, for the record:
 - The API key is only in `.env` or `RIOT_API_KEY`; never logged or committed.
 - Raw data includes other players' Riot IDs. It stays in `data/` (gitignored); extracted records keep only the puuid.
 - Any in-game overlay must be checked against Riot's developer policies first.
+
+Desktop app (0.5.0, 2026-12-29). `hexplan app`, or hexplan.exe (PyInstaller, one folder, no console), wraps the
+same live loop:
+- a tray icon (pystray) with status, Settings, My games, the data folder and Quit; one copy at a time (named
+  mutex);
+- settings in JSON, saved on every change and applied to the running loop: language override, numbers, item
+  panel, opacity, screenshots, update check, and start with Windows (a Run key, packaged app only);
+- data in %LOCALAPPDATA%\hexplan for the packaged app;
+- the first start runs `refresh`. Without Git it downloads arammeta's JSON over HTTPS from GitHub
+  (`sources/arammeta_http.py`): the HEAD commit from the repo's `info/refs`, files from raw.githubusercontent.com
+  with ETags. GitHub's API is used only for the previous patch's commit, and if it refuses, calibration is skipped;
+- an update check against GitHub Releases that only tells you about a new version.
+Releases: pushing a `v*` tag builds the zip in GitHub Actions and creates a draft release; `--selftest` checks the
+packaged exe without opening windows.
