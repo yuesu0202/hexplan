@@ -13,6 +13,8 @@ from pathlib import Path
 import requests
 import urllib3
 
+from .proc import run
+
 DEFAULT_LOCKFILES = (Path(r"C:\Riot Games\League of Legends\lockfile"), Path(r"D:\Riot Games\League of Legends\lockfile"))
 
 
@@ -36,7 +38,7 @@ def parse_lockfile(text: str) -> Lockfile:
 def _install_dir_from_process() -> Path | None:
     """The running client's --install-directory, if Windows will tell us."""
     try:
-        out = subprocess.run(
+        out = run(
             ["powershell", "-NoProfile", "-Command",
              "(Get-CimInstance Win32_Process -Filter \"Name='LeagueClientUx.exe'\").CommandLine"],
             capture_output=True, text=True, timeout=15).stdout

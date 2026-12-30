@@ -8,7 +8,7 @@ shallow, sparse git clone. Its JSON is not a stable API, so parsing skips rows i
 
 from __future__ import annotations
 
-import subprocess
+from ..proc import run
 from pathlib import Path
 
 from . import read_json, write_csv, write_json
@@ -43,7 +43,7 @@ GROUP_FIELDS = ["champion_id", "group", "group_name", "core", "group_games", "gr
 def sync_repo(repo_dir: Path) -> str:
     """Clone (first time) or update the sparse checkout. Returns the commit id."""
     def git(*args, cwd=None):
-        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        return run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     if not (repo_dir / ".git").is_dir():
         repo_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +61,7 @@ def snapshot(repo_dir: Path, commit: str, out_api_dir: Path) -> Path:
     (`git fetch --shallow-since=...`)."""
     for rel in ("docs/api/tier-list.json", "docs/api/champions/augment-stats.json"):
         # (pools, items and descriptions come from the current patch only)
-        data = subprocess.run(["git", "show", f"{commit}:{rel}"], cwd=repo_dir, check=True,
+        data = run(["git", "show", f"{commit}:{rel}"], cwd=repo_dir, check=True,
                               capture_output=True).stdout
         dest = out_api_dir / Path(rel).relative_to("docs/api")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -70,11 +70,11 @@ def snapshot(repo_dir: Path, commit: str, out_api_dir: Path) -> Path:
 
 
 def _git(repo_dir: Path, *args) -> str:
-    return subprocess.run(["git", *args], cwd=repo_dir, check=True, capture_output=True, text=True).stdout.strip()
+    return run(["git", *args], cwd=repo_dir, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def patch_at(repo_dir: Path, commit: str) -> str:
-    raw = subprocess.run(["git", "show", f"{commit}:docs/api/tier-list.json"], cwd=repo_dir, check=True,
+    raw = run(["git", "show", f"{commit}:docs/api/tier-list.json"], cwd=repo_dir, check=True,
                          capture_output=True).stdout
     import json
     return str(json.loads(raw.decode("utf-8", errors="replace")).get("patch_prefix") or "")

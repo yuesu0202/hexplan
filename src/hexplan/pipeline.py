@@ -12,7 +12,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import analysis
+from . import analysis, paths
 from .category import CategoryData, Features, evaluate
 from .model import Model
 from .show import latest_dir
@@ -109,12 +109,18 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
     before = latest_dir(data / "processed" / "arammeta")
     static = download_static(data / "static")
     log(f"static: Data Dragon {static.version}, {len(static.augments)} augments")
-    use_git = shutil.which("git") is not None        # the packaged app can't count on Git: HTTPS instead
+    # From source, a Git clone (it keeps the history for comparisons across patches). The packaged app always uses
+    # HTTPS: it can't count on the user's Git, and Git failing half way must not cost the first download.
+    use_git = shutil.which("git") is not None and not paths.frozen()
     repo = data / "sources" / "arammeta-repo"
     if use_git:
-        commit = arammeta.sync_repo(repo)
-        api_dir = repo / "docs" / "api"
-    else:
+        try:
+            commit = arammeta.sync_repo(repo)
+            api_dir = repo / "docs" / "api"
+        except Exception as e:
+            log(f"arammeta: git failed ({e.__class__.__name__}: {e}); downloading over HTTPS instead")
+            use_git = False
+    if not use_git:
         api_dir = data / "sources" / "arammeta-api"
         commit = arammeta_http.fetch(api_dir)
     man = arammeta.build_tables(api_dir, data / "processed" / "arammeta", commit)
@@ -129,7 +135,11 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
         log(f"tencent: stats date {tc_man['stat_date']}, {tc_man['champions']} champions")
     old_api = None
     if use_git:
-        prev = arammeta.previous_patch_commit(repo, man["patch"])
+        try:
+            prev = arammeta.previous_patch_commit(repo, man["patch"])
+        except Exception as e:                       # only the comparison needs it: skip, don't fail
+            log(f"previous patch: git failed ({e.__class__.__name__}: {e})")
+            prev = None
     else:
         prev = arammeta_http.previous_patch_commit(man["patch"])
         if prev:

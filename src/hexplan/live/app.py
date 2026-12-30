@@ -28,14 +28,15 @@ MUTEX = "Local\\hexplan-app-single-instance"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AM_URL = "https://arammeta.com/?ref=hexplan"
 AMH_URL = "https://arammayhem.com/"
+RETRY_S = 60                                    # a failed first download is retried this often
 
 T = {
     "starting": {EN: "Starting…", HANS: "正在启动…", HANT: "正在啟動…"},
     "downloading": {EN: "Downloading statistics (a few minutes)…", HANS: "正在下载统计数据（需要几分钟）…",
                     HANT: "正在下載統計資料（需要幾分鐘）…"},
-    "download_failed": {EN: "Couldn't download statistics. Check the connection and restart hexplan.",
-                        HANS: "统计数据下载失败。请检查网络后重新打开 hexplan。",
-                        HANT: "統計資料下載失敗。請檢查網路後重新開啟 hexplan。"},
+    "download_failed": {EN: "Couldn't download statistics. Trying again in a minute; check the connection.",
+                        HANS: "统计数据下载失败，一分钟后重试。请检查网络。",
+                        HANT: "統計資料下載失敗，一分鐘後重試。請檢查網路。"},
     "waiting": {EN: "Waiting for a game", HANS: "等待对局", HANT: "等待對局"},
     "in_game": {EN: "In game: {champ}", HANS: "对局中：{champ}", HANT: "對局中：{champ}"},
     "ready_tip": {EN: "hexplan is running. It shows a panel beside the augment cards and while you can buy.",
@@ -143,6 +144,14 @@ def set_autostart(on: bool) -> None:
                 pass
 
 
+def has_statistics(data_root: Path) -> bool:
+    """Enough to play with: the game data and one processed arammeta patch (even without the analysis)."""
+    from ..show import latest_dir
+
+    processed = latest_dir(data_root / "processed" / "arammeta")
+    return processed is not None and (data_root / "static" / "static.json").is_file()
+
+
 class App:
     def __init__(self, data_root: Path, settings_path: Path):
         from .overlay import Overlay
@@ -198,9 +207,10 @@ class App:
         reason = update_reason(self.data_root)
         if not reason:
             return True
-        have = (self.data_root / "static" / "static.json").is_file()
+        retry = getattr(self, "_download_failed", False)
         self.set_status(tr("downloading", self.lg))
-        self.notify(tr("downloading", self.lg))
+        if not retry:                                       # one notification, not one per retry
+            self.notify(tr("downloading", self.lg))
         self.echo(f"Refreshing statistics: {reason}")
         try:
             from ..pipeline import refresh
@@ -209,19 +219,22 @@ class App:
             return True
         except Exception as e:
             self.echo(f"Refresh failed: {e.__class__.__name__}: {e}")
-            if not have:
+            if not has_statistics(self.data_root):           # nothing usable arrived
                 self.set_status(tr("download_failed", self.lg))
-                self.notify(tr("download_failed", self.lg))
+                if not retry:
+                    self.notify(tr("download_failed", self.lg))
+                self._download_failed = True
                 return False
-            return True                       # play with the statistics already here
+            return True                       # play with what is here (from before, or the part that arrived)
 
     def _live(self) -> None:
         from .mouse import MouseWatcher
         from .runner import build_loop, run_loop
 
         try:
-            if not self._ensure_data():
-                return
+            while not self._ensure_data():                  # no statistics at all yet: keep trying
+                if self.stop.wait(RETRY_S):
+                    return
             self.mouse = MouseWatcher()
             self.loop = build_loop(self.data_root, self.ov.post, self.echo, mouse=self.mouse,
                                    save_frames=self.settings.save_frames, show_numbers=self.settings.show_numbers)

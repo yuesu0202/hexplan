@@ -49,3 +49,44 @@ def test_icon_draws():
 
     img = image(32)
     assert img.size == (32, 32) and img.getpixel((16, 16))[3] == 255    # opaque centre
+
+
+def test_helper_programs_run_without_a_window(monkeypatch):
+    import subprocess
+    import sys
+
+    from hexplan import proc
+
+    seen = {}
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: seen.update(kw) or subprocess.CompletedProcess(args, 0))
+    proc.run(["git", "--version"], capture_output=True)
+    assert seen["stdin"] is subprocess.DEVNULL                # the windowed app has no stdin to hand on
+    if sys.platform == "win32":
+        assert seen["creationflags"] == subprocess.CREATE_NO_WINDOW
+
+
+def _bare_app(tmp_path):
+    """An App without Tk: only what _ensure_data uses."""
+    from hexplan.live import app as A
+
+    a = A.App.__new__(A.App)
+    a.data_root, a.lg, a.tray, a.status = tmp_path, A.EN, None, ""
+    a.log_path = tmp_path / "live" / "app.log"
+    return a
+
+
+def test_failed_first_download_retries_unless_part_of_it_arrived(tmp_path, monkeypatch):
+    from hexplan import pipeline
+    from hexplan.live import app as A
+
+    a = _bare_app(tmp_path)
+    monkeypatch.setattr(pipeline, "refresh", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("git died")))
+    assert a._ensure_data() is False                          # nothing at all: say so, and the caller retries
+    assert a.status == A.tr("download_failed", A.EN) and a._download_failed
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "static.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "processed" / "arammeta" / "16.24").mkdir(parents=True)
+    (tmp_path / "processed" / "arammeta" / "16.24" / "manifest.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: "statistics are 9 days old")
+    assert a._ensure_data() is True                           # the tables arrived before the failure: play
+    assert "git died" in a.log_path.read_text(encoding="utf-8")
