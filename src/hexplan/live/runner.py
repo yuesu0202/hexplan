@@ -565,9 +565,13 @@ def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, s
                     on_error=on_error or error_logger(live_dir, echo))
 
 
-def run_loop(loop: LiveLoop, stop: threading.Event) -> None:
-    """Tick until stop is set; one bad frame must not end the helper."""
+def run_loop(loop: LiveLoop, stop: threading.Event, paused=lambda: False) -> None:
+    """Tick until stop is set; one bad frame must not end the helper. While paused() (the app's Stop), no ticks:
+    no screen reading and no panels."""
     while not stop.is_set():
+        if paused():
+            stop.wait(0.5)
+            continue
         try:
             wait = loop.tick()
         except Exception:

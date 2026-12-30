@@ -4,8 +4,10 @@
 
 The first version as a Windows app: hexplan.exe, with no Python, uv or Git needed.
 
-- **Desktop app**: a tray icon with status, settings, My games, the data folder and Quit. No console window, and
-  only one copy runs at a time.
+- **Desktop app**: a main window, like aramhex's, with the status, a **Stop / Start** button (Stop pauses the
+  helper: no screen reading, no panels), and tabs for Activity, My games and Settings. Closing it keeps hexplan
+  in the tray; opening hexplan.exe again brings the window back; **Quit hexplan** stops it. Only one copy runs at
+  a time.
 - **Settings** save as soon as you change them:
   - panel language (follows the game client, or English / 简体中文 / 繁體中文);
   - win-rate numbers instead of tiers;

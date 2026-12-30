@@ -69,8 +69,11 @@ def _bare_app(tmp_path):
     """An App without Tk: only what _ensure_data uses."""
     from hexplan.live import app as A
 
+    from collections import deque
+
     a = A.App.__new__(A.App)
-    a.data_root, a.lg, a.tray, a.status = tmp_path, A.EN, None, ""
+    a.data_root, a.lg, a.tray, a.window, a.status = tmp_path, A.EN, None, None, ""
+    a.enabled, a.state, a.champ, a.activity = True, "starting", "", deque(maxlen=10)
     a.log_path = tmp_path / "live" / "app.log"
     return a
 
@@ -90,3 +93,34 @@ def test_failed_first_download_retries_unless_part_of_it_arrived(tmp_path, monke
     monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: "statistics are 9 days old")
     assert a._ensure_data() is True                           # the tables arrived before the failure: play
     assert "git died" in a.log_path.read_text(encoding="utf-8")
+
+
+def test_status_follows_games_and_stop(tmp_path):
+    from hexplan.live import app as A
+
+    a = _bare_app(tmp_path)
+    a.ov = type("Ov", (), {"post": lambda self, *m: None})()
+    a.mouse = None
+    a.echo("Game found: Ashe (KIWI), client language zh_MY")
+    assert a.status_view()[:2] == (A.tr("in_game", A.EN, champ="Ashe"), "green")
+    a.toggle()                                                # Stop: grey, says how to turn it back on
+    assert not a.enabled and a.status_view()[:2] == (A.tr("stopped", A.EN), "grey")
+    a.toggle()
+    a.echo("Game over: Win. Held: ...")
+    assert a.enabled and a.status_view()[0] == A.tr("waiting", A.EN)
+    assert [t for _, t in a.activity][-1].startswith("Game over")
+
+
+def test_paused_loop_does_not_tick():
+    import threading
+
+    from hexplan.live.runner import run_loop
+
+    ticks, stop = [], threading.Event()
+    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "on_error": None})()
+    t = threading.Thread(target=run_loop, args=(loop, stop), kwargs={"paused": lambda: True})
+    t.start()
+    stop.wait(0.3)
+    stop.set()
+    t.join(2)
+    assert ticks == []

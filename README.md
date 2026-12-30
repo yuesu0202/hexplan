@@ -17,9 +17,12 @@ Windows 10/11, 64-bit.
    it anywhere.
 2. In League, set **Video > Window Mode** to **Borderless** (or Windowed). Exclusive fullscreen hides other
    windows.
-3. Run **hexplan.exe**. The first start downloads the statistics (a few minutes). hexplan then sits in the tray
-   and waits for a game. Windows 11 puts new tray icons behind the **^** arrow next to the clock; drag the
-   hexplan icon onto the taskbar to keep it in sight.
+3. Run **hexplan.exe**. The hexplan window opens; the first start downloads the statistics (a few minutes).
+   When it says **Running · waiting for a game**, start a game.
+
+**Stop helper** turns it off without quitting: no screen reading and no panels until you press **Start helper**.
+Closing the window keeps hexplan running in the tray (Windows 11 puts new tray icons behind the **^** arrow next
+to the clock). Open hexplan.exe again, or click the tray icon, to get the window back. **Quit hexplan** stops it.
 
 If Windows says "Windows protected your PC", click **More info** and then **Run anyway**. The app isn't
 code-signed, which costs money every year; the source is all here and the zip is built by GitHub Actions from it.
@@ -63,17 +66,21 @@ The enemy lines are rules worked out from the enemies' champions and the items t
 
 They aren't measured win rates, because no public data has item win rates by enemy team.
 
-**The app.** Tray menu: status, **Settings**, **My games** (your picks and results, logged on this computer),
-**Open data folder**, and **Quit**. Settings save as soon as you change them:
-- panel language: follows the game client, or English / 简体中文 / 繁體中文;
-- win-rate numbers instead of tiers;
-- the item panel;
-- panel opacity;
-- troubleshooting screenshots;
-- update checks;
-- start with Windows.
+**The app.** The hexplan window shows the status (running, in game with which champion, or stopped) with a
+**Stop / Start** button, and three tabs:
+- **Activity**: what the helper does (cards read, picks, item advice), like a console;
+- **My games**: your picks and results, logged on this computer;
+- **Settings**, which save as soon as you change them:
+  - panel language: follows the game client, or English / 简体中文 / 繁體中文;
+  - win-rate numbers instead of tiers;
+  - the item panel;
+  - panel opacity;
+  - troubleshooting screenshots;
+  - update checks;
+  - start with Windows (in the tray, without opening the window).
 
-The panel never takes focus from the game. Drag it to move it; right-click to hide it.
+The tray menu has Open, Stop / Start, the data folder and Quit. The panel never takes focus from the game. Drag
+it to move it; right-click to hide it.
 
 ## FAQ
 
@@ -100,7 +107,7 @@ the points.
 the Chinese server. The panel reads English, Simplified Chinese (NA's 简体中文 client, zh_MY, or zh_CN) and
 Traditional Chinese card titles.
 
-**How do I uninstall?** Quit from the tray, then delete the unzipped folder and `%LOCALAPPDATA%\hexplan`. If you
+**How do I uninstall?** Click **Quit hexplan**, then delete the unzipped folder and `%LOCALAPPDATA%\hexplan`. If you
 turned on *Start with Windows*, turn it off first.
 
 ## Privacy
@@ -132,7 +139,7 @@ Python 3.11+ and [uv](https://docs.astral.sh/uv/):
 
 ```
 uv sync --extra live --extra dev
-uv run python -m hexplan app        # the tray app, data in ./data
+uv run python -m hexplan app        # the app (window + tray), data in ./data
 uv run pytest
 ```
 
