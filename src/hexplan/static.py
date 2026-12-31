@@ -5,13 +5,14 @@ None of these need an API key.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import requests
+
+from .sources import read_json, write_json
 
 QUEUES_URL = "https://static.developer.riotgames.com/docs/lol/queues.json"
 DDRAGON = "https://ddragon.leagueoflegends.com"
@@ -178,8 +179,7 @@ def download_static(out_dir: Path, session=None, version: str | None = None) -> 
         augment_names=fetch_augment_names(session),
     )
     data.item_names, data.champion_names = fetch_ddragon_names(session, version)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(out_dir / "static.json", data.__dict__)
     return data
 
 
@@ -223,13 +223,13 @@ def ensure_augment_names(out_dir: Path, data: StaticData, session=None) -> Stati
         data.champion_names = {**(data.champion_names or {}), **champions}
         changed = True
     if changed:
-        (out_dir / "static.json").write_text(json.dumps(data.__dict__, ensure_ascii=False, indent=1),
-                                             encoding="utf-8")
+        write_json(out_dir / "static.json", data.__dict__)
     return data
 
 
 def load_static(out_dir: Path) -> StaticData | None:
-    path = out_dir / "static.json"
-    if not path.is_file():
+    """The saved game data; None if there is none or the file is broken (it is downloaded again then)."""
+    try:
+        return StaticData(**read_json(out_dir / "static.json"))
+    except (OSError, ValueError, TypeError):
         return None
-    return StaticData(**json.loads(path.read_text(encoding="utf-8")))

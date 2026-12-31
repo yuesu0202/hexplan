@@ -47,6 +47,17 @@ def test_measured_layout_round_trip(tmp_path):
     assert L.load(tmp_path / "missing.json") == L.DEFAULT
 
 
+def test_broken_layout_and_log_lines_are_skipped(tmp_path):
+    from hexplan.live.report import games
+
+    p = tmp_path / "layout.json"
+    for broken in ('{"spacing": null, "half_width": null, "y0": null, "y1": null}', "[]", '{"spacing": 0.3'):
+        p.write_text(broken, encoding="utf-8")
+        assert L.load(p) == L.DEFAULT
+    p.write_bytes('null\n5\n{"event": "game_start", "champion_id": "22"}\n{"reads": "钝'.encode()[:-1])
+    assert [g["champion_id"] for g in games(p)] == ["22"]
+
+
 def test_measured_layout_rejects_uneven_rows():
     assert L.from_text_boxes([(100, 400, 200, 440), (500, 400, 600, 440), (1400, 400, 1500, 440)], 1920, 1080) is None
     assert L.from_text_boxes([(100, 400, 200, 440), (150, 400, 250, 440)], 1920, 1080) is None
@@ -309,6 +320,82 @@ def test_real_game_zh_my_titles_match():
                         "1386": ["Spin Me Right Round", "极速回旋"]})
     reads = ["钝击", "化虚为实", "终极循环", "练腿日", "质变：金色", "极速回旋"]
     assert [m.match(t)[0] for t in reads] == ["1007", "1056", "3055", "1305", "1237", "1386"]
+
+
+SHARED = {"2076": ["Stay Resolute", "坚定不移"], "3263": ["Steadfaster Presence", "坚定不移"],
+          "1": ["Leg Day", "练腿日"], "2": ["Eureka", "尤里卡"], "3": ["Blunt Force", "钝击"]}
+RARITY = {"2076": "silver", "3263": "gold", "1": "gold", "2": "gold", "3": "silver"}
+
+
+def _ids(*titles):
+    from hexplan.live.runner import read_cards
+
+    left = list(titles)
+    reader = type("R", (), {"read_line": lambda self, img: (left.pop(0), 1.0)})()
+    boxes = [(0, 0, 1, 1)] * len(titles)
+    return [r["augment_id"] for r in read_cards(np.zeros((1, 1, 3), np.uint8), boxes, reader,
+                                                AugmentMatcher(SHARED, RARITY))]
+
+
+def test_shared_title_is_settled_by_the_rarity_of_the_other_cards():
+    assert _ids("练腿日", "坚定不移", "尤里卡") == ["1", "3263", "2"]           # a gold offer
+    assert _ids("坚定不移", "钝击", "") == ["2076", "3", None]                # a silver one
+    assert _ids("Stay Resolute", "钝击") == ["2076", "3"]                    # the English title is not shared
+    assert _ids("练腿日", "坚定不移", "钝击")[1] == "2076|3263"                # rarities differ: no guess
+    assert _ids("", "坚定不移", "")[1] == "2076|3263"                        # nothing to compare with
+
+
+def test_a_shared_title_keeps_its_card_when_the_others_change():
+    s = Session()
+    s.on_feed(10)
+    first, _ = s.on_offer(("1", "2", "3263", "5"), 1.0)
+    s.on_click(2)
+    offer, changed = s.on_offer(("3", "2", "2076|3263", "5"), 2.0)        # card 1 rerolled to another rarity
+    assert offer is first and changed and offer.rerolls == 1 and offer.ids == ("3", "2", "3263", "5")
+    s.on_nothing(9.0)
+    assert s.held == ["3263"]
+
+    offer, _ = s.on_offer(("6", "2076|3263", "7"), 20.0)                  # not settled at first ...
+    s.on_click(1)
+    offer, changed = s.on_offer(("6", "2076", "7"), 21.0)                 # ... then it is: not a reroll
+    assert changed and offer.round == 2 and offer.rerolls == 0 and offer.clicked == 1
+    s.on_nothing(29.0)
+    assert s.on_offer(("6", "2076|3263", "7"), 30.0)[0] is offer and offer.reopened == 1
+
+
+def test_shared_title_that_stays_unsure_is_not_scored_and_shows_both_names(tmp_path):
+    import json
+
+    from hexplan.live import i18n
+    from hexplan.live.engine import Recommender
+    from hexplan.live.report import report
+    from hexplan.model import AugmentStats, Cell, Model
+    from hexplan.static import StaticData
+
+    r = Recommender.__new__(Recommender)
+    r.static = StaticData(champions={"22": "Ashe"}, items={},
+                          augments={a: {"name": n[0], "rarity": "gold"} for a, n in SHARED.items()},
+                          augment_names={"zh_my": {a: n[1] for a, n in SHARED.items()}})
+    r.model = Model({"22": {"win": 0.5, "games": 9e4}},
+                    {("22", a): AugmentStats("22", a, "gold", Cell(5000, w), {})
+                     for a, w in (("1", 0.52), ("2076", 0.6), ("3263", 0.6))})
+    r.locale, r.combos, r._ctx, r.patch, r.data_root = "en_us", [], {"22": (None, None)}, "16.24", tmp_path
+    card = r.recommend("22", ["1", "2076|3263"], 1)
+    assert card["pick"] == "1" and card["cards"][1]["score"] is None and card["cards"][1]["tier"] == "unsure"
+    assert r.recommend(None, ["1", "2076|3263"], 1)["cards"][1]["tier"] == "unsure"
+    assert card["cards"][1]["name"] == "Stay Resolute / Steadfaster Presence"
+    r.forced_locale = r.client_locale = None
+    assert r.detect_locale([{"augment_id": "2076|3263", "text": "坚定不移"}]) == "zh_my"      # it still tells the language
+    r.locale = "zh_my"
+    assert r.display_name("2076|3263") == "坚定不移"
+    assert len({i18n.tier_word("unsure", lg) for lg in (i18n.EN, i18n.HANS, i18n.HANT)}) == 3
+
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"event": "game_start", "champion_id": "22"}\n{"event": "pick", "picked": "2076|3263", '
+                   '"recommended": "1", "followed": false}\n', encoding="utf-8")
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "static.json").write_text(json.dumps(r.static.__dict__), encoding="utf-8")
+    assert "Stay Resolute / Steadfaster Presence" in report(log, tmp_path)
 
 
 def test_update_reason(tmp_path):

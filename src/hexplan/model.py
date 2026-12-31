@@ -18,12 +18,11 @@ which removes most of the "late augments only exist in long games" bias.
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .sources import read_csv
+from .sources import read_csv, read_json
 
 ROUNDS = (1, 2, 3, 4)
 ARAMMETA_PAIR_K = 20      # arammeta's own shrink of p_ca toward b_c (scripts/tierlist_engine.py, pair_k)
@@ -86,13 +85,20 @@ class Model:
         """With calibrated=True, K_round comes from calibration.json (written by `hexplan analyze` from the
         cross-patch replication) when present; the within-patch estimate overstates stable round effects."""
         model = cls._load(arammeta_dir)
-        cal = arammeta_dir / cls.CALIBRATION
-        if calibrated and cal.is_file():
-            data = json.loads(cal.read_text(encoding="utf-8"))
+        if calibrated:
+            data = cls.calibration(arammeta_dir)
             if data.get("k_round"):
                 model.shrink.k_round = float(data["k_round"])
                 model.shrink.k_round_source = f"calibrated on replication vs patch {data.get('old_patch', '?')}"
         return model
+
+    @classmethod
+    def calibration(cls, arammeta_dir: Path) -> dict:
+        """What `hexplan analyze` wrote; empty if there is none or the file is broken."""
+        try:
+            return dict(read_json(arammeta_dir / cls.CALIBRATION))
+        except (OSError, ValueError, TypeError):
+            return {}
 
     @classmethod
     def _load(cls, arammeta_dir: Path) -> "Model":

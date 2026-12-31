@@ -66,6 +66,8 @@ TIER = {
     "average": {EN: "average", HANS: "一般", HANT: "普通"},
     "weak": {EN: "weak", HANS: "弱", HANT: "弱"},
     "no data": {EN: "no data", HANS: "无数据", HANT: "無資料"},
+    "unsure": {EN: "unsure: two augments have this title", HANS: "两个海克斯同名，无法区分",
+               HANT: "兩個海克斯同名，無法區分"},
     "not read": {EN: "not read", HANS: "未识别", HANT: "未辨識"},
 }
 

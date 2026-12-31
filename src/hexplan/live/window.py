@@ -211,7 +211,8 @@ class MainWindow:
                 from ..pipeline import refresh
 
                 try:
-                    refresh(app.data_root, out=app.data_root / "FINDINGS.md", tencent=True)
+                    refresh(app.data_root, out=app.data_root / "FINDINGS.md", tencent=True,
+                            log=app.echo)
                     msg = self.tr("refreshed")
                 except Exception as e:
                     msg = f"{e.__class__.__name__}: {e}"
@@ -220,9 +221,9 @@ class MainWindow:
             threading.Thread(target=work, daemon=True).start()
 
         def check_now():
-            def done(rel):
+            def done(text):
                 if info.winfo_exists():
-                    info.configure(text=self.tr("update_tip", v=rel["version"]) if rel else self.tr("up_to_date"))
+                    info.configure(text=text)
 
             threading.Thread(target=app._check_updates, args=(True, done), daemon=True).start()
 

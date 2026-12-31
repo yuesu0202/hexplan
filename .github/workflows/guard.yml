@@ -1,0 +1,43 @@
+name: guard
+
+# File checks for every pull request (see .github/scripts/guard.py and .github/MERGE_POLICY.md).
+# The rules are loaded from the BASE branch's copy of guard.py, so a pull request cannot loosen them by editing the
+# script; the pull request's commits are only read with git, never run. (pull_request_target would also take this
+# workflow file from the base, but GitHub blocks it on public repositories by default; a change to this file needs
+# the owner-ok label, which the reviewer gives only after reading it.)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load the rules from the base branch, not from the pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git cat-file -e "$BASE_SHA:.github/scripts/guard.py" 2>/dev/null; then
+            git show "$BASE_SHA:.github/scripts/guard.py" > "$RUNNER_TEMP/guard.py"
+          else
+            cp .github/scripts/guard.py "$RUNNER_TEMP/guard.py"   # the pull request that adds the guard
+          fi
+      - name: Check files, secrets and owner-only paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: python3 "$RUNNER_TEMP/guard.py" "$BASE_SHA" "$HEAD_SHA"

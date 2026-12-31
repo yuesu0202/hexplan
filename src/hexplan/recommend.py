@@ -350,7 +350,10 @@ def _context(cid: str, model: Model, static: StaticData, am: Path):
     if not cat.pools:
         return None, None
     feats = Features(model, static, cat)
-    cfg = read_json(am / CATEGORY_FILE) if (am / CATEGORY_FILE).is_file() else None
+    try:
+        cfg = read_json(am / CATEGORY_FILE)
+    except (OSError, ValueError):        # not written yet, or broken: the next refresh writes it again
+        cfg = None
     if cfg:
         pri = {(c, a): prior(feats, c, a, cfg["beta"]) for (c, a) in model.stats if c == cid}
         model.set_prior(pri, cfg["k"], f"{cfg['name']} prior, tested against patch {cfg['tested_against']}")
