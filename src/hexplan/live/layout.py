@@ -22,6 +22,11 @@ Box = tuple[int, int, int, int]       # x0, y0, x1, y1 in pixels
 _REF_AR = 16 / 9
 _REF = [(0.2309, 0.3869, 0.3923, 0.4335), (0.4231, 0.3869, 0.5845, 0.4335), (0.6152, 0.3869, 0.7767, 0.4335)]
 
+# Tier label: a strip on the top edge of the card's frame, between the screen above the card and its icon. Measured on
+# the LoL wiki's picture of a three-card offer (its card spacing matches _REF), in units of the window height, up from
+# the middle of the title: card top edge 0.242, inside of the frame 0.222, top of the icon 0.198.
+LABEL_UP, LABEL_W, LABEL_H = 0.242, 0.19, 0.032
+
 
 @dataclass(frozen=True)
 class Layout:
@@ -41,6 +46,18 @@ class Layout:
             cx = mid + (i - (count - 1) / 2) * self.spacing * height
             out.append((max(0, round(cx - half)), round(self.y0 * height),
                         min(width, round(cx + half)), round(self.y1 * height)))
+        return out
+
+    def label_boxes(self, width: int, height: int, count: int = 3) -> list[Box | None]:
+        """Where each card's tier label goes; None for a card whose label would not be fully on screen."""
+        k = self.spacing / DEFAULT.spacing            # cards drawn smaller or bigger than usual
+        half, h = LABEL_W * k * height / 2, LABEL_H * k * height
+        top = ((self.y0 + self.y1) / 2 - LABEL_UP * k) * height - h / 2
+        out: list[Box | None] = []
+        for i in range(count):
+            cx = width / 2 + (self.centre + (i - (count - 1) / 2) * self.spacing) * height
+            box = (round(cx - half), round(top), round(cx + half), round(top + h))
+            out.append(box if box[0] >= 0 and box[1] >= 0 and box[2] <= width else None)
         return out
 
     def band(self, width: int, height: int, count: int = 4, pad: float = 0.10) -> Box:

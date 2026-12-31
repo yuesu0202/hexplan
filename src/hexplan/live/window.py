@@ -170,6 +170,7 @@ class MainWindow:
             row += 1
 
         check("numbers", "show_numbers")
+        check("card_labels", "card_labels")
         check("item_panel", "item_panel")
         check("frames", "save_frames")
         check("check_updates", "check_updates")

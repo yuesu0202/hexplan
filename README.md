@@ -43,6 +43,8 @@ Near tie with Infinite Recursion; Eureka fits this champion and its items better
 Data: AramMeta
 ```
 
+- **A tier label on each card** (strong, good, average or weak), with the pick in green. The labels sit on the card's
+  top edge and clicks go through them. You can turn them off in Settings.
 - A recommendation for **this pick round**. Mayhem offers augments at levels 3, 7, 11 and 15, and some augments
   are good early and weak late, or the other way round.
 - **Items for each augment**: an augment that upgrades an item or needs a quest item says so on its card. After
@@ -82,6 +84,7 @@ downloaded once per patch, about 1-2 MB.
 - **Settings**, which save as soon as you change them:
   - panel language: follows the game client, or English / 简体中文 / 繁體中文;
   - win-rate numbers instead of tiers;
+  - tier labels on the augment cards;
   - the item panel;
   - panel opacity;
   - troubleshooting screenshots;

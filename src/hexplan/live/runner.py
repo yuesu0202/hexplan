@@ -30,7 +30,7 @@ import numpy as np
 from . import i18n
 from . import layout as L
 from .engine import format_text
-from .match import AugmentMatcher, is_stat_shard, normalize, split_ids
+from .match import AugmentMatcher, is_stat_shard, normalize, same_card, split_ids
 
 TICK_S = 0.35
 FEED_S = 1.0
@@ -41,7 +41,9 @@ MIN_KNOWN = 2           # titles that must match an augment to count as an offer
 STALE_DAYS = 10
 TITLE_BG_MAX = 45       # title_like(): card background median brightness at most this
 TITLE_TEXT_MIN = 150    # ... and its brightest pixels (text) at least this
-FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() misses a client theme
+FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() or the check below misses something
+SAME_PIXELS = 24        # titles are read again when any small part of them changed by this much (0-255); an average over
+                        # the whole row misses one new title among four
 RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
 AFTER_PICK_S = 8.0      # how long the "Picked: X" panel with that augment's plan stays up
 SHOP_START_S = 60.0     # the shop panel shows during the first minute (everyone buys at the start) ...
@@ -171,11 +173,13 @@ class GameLog:
         return path
 
 
-def _thumb(img: np.ndarray) -> np.ndarray:
+def _thumb(img: np.ndarray, boxes: list[L.Box], cell: int) -> np.ndarray:
+    """The title boxes in grey, one value per cell x cell pixels: fine enough that one other character shows."""
     import cv2
 
-    small = cv2.resize(img, (96, 12), interpolation=cv2.INTER_AREA)
-    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    crops = [cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY) for x0, y0, x1, y1 in boxes if x1 > x0]
+    return np.concatenate([cv2.resize(c, (max(1, c.shape[1] // cell), max(1, c.shape[0] // cell)),
+                                      interpolation=cv2.INTER_AREA).ravel() for c in crops]).astype(np.int16)
 
 
 def _echo(text: str) -> None:
@@ -217,6 +221,10 @@ class LiveLoop:
         self.shop_on = False
         self.shop_key = None
         self.item_panel = True          # the app's setting: show the item panel while you can buy
+        self.card_labels = True         # the app's setting: the tier word on each card
+        self.panel: dict | None = None  # what the panel shows
+        self.read_ids: tuple | None = None     # the cards read in this tick
+        self.labels: list[dict] = []           # the labels that are up
         self.was_dead = False
         self.alive_until = -1e9
         self.state_at = -1e9            # when the game last answered
@@ -269,14 +277,14 @@ class LiveLoop:
         boxes4 = self.layout.boxes(win.width, win.height, 4)
         region = _union(boxes3 + boxes4)
         img = self.grabber.grab(win, region)
-        thumb = _thumb(img)
-        if (self.last_thumb is not None and self.last_read is not None and thumb.shape == self.last_thumb.shape
-                and np.abs(thumb - self.last_thumb).mean() < 1.5):
+        thumb = _thumb(img, _relative(boxes4 if self.last_count == 4 else boxes3, region), max(1, win.height // 270))
+        now = self.clock()
+        force = now - self.last_forced >= FORCE_READ_S
+        if (not force and self.last_thumb is not None and self.last_read is not None
+                and thumb.shape == self.last_thumb.shape and np.abs(thumb - self.last_thumb).max() < SAME_PIXELS):
             return self.last_read
         ids, reads, count = None, [], self.last_count
         order = (boxes4, boxes3) if self.last_count == 4 else (boxes3, boxes4)
-        now = self.clock()
-        force = now - self.last_forced >= FORCE_READ_S
         if force:
             self.last_forced = now
         readings = []
@@ -309,6 +317,7 @@ class LiveLoop:
             idx = card_at(x, y, win, self.layout, len(cur.ids))
             if idx is not None:
                 self.session.on_click(idx)
+                self.last_thumb = None   # read the titles again, whatever the picture looks like
                 self._hide()             # picked (or rerolled: the overlay comes back when the card changes)
 
     def stop_mouse(self) -> None:
@@ -326,15 +335,48 @@ class LiveLoop:
         self.redraw = True
         self.shown, self.shop_key = None, None
 
+    def pause(self) -> None:
+        """The helper is stopped: no clicks, no panel, no labels, even if a tick that was running put one up."""
+        self.stop_mouse()
+        self._hide()
+
     def _hide(self) -> None:
         if not self.hidden:
-            self.post("hide")
+            self.post("hide")            # the labels go with the panel
             self.hidden = True
             self.hidden_at = self.clock()
+        self.labels = []
 
     def _show(self, card: dict, win) -> None:
-        self.post("show", card, win)
-        self.hidden = False
+        self.panel, self.hidden = card, False
+        self.labels = self._labels(win)
+        self.post("show", {**card, "labels": self.labels}, win)
+
+    def _labels(self, win) -> list[dict]:
+        """The tier label of each card, with its place on the screen. Only while the offer panel is up, and only
+        what this tick read: a card that can't be read now (it is turning over) has no tier."""
+        offer, ids = self.session.current, self.read_ids
+        if not self.card_labels or self.hidden or self.panel is None or self.panel is not self.card or offer is None:
+            return []
+        if ids is None or len(ids) != len(offer.ids) or tuple(c["augment_id"] for c in self.card["cards"]) != offer.ids:
+            return []                    # nothing read, or the scores are for other cards
+        lg, out = self.card.get("lang", i18n.EN), []
+        for aid, now, c, box in zip(offer.ids, ids, self.card["cards"],
+                                    self.layout.label_boxes(win.width, win.height, len(ids))):
+            if box is None:
+                continue
+            tier = c["tier"] if aid and now and same_card(aid, now) else "not read"
+            pick = tier != "not read" and aid == self.card.get("pick")
+            out.append({"text": i18n.label_text(tier, pick, lg), "tier": tier, "pick": pick,
+                        "box": (win.left + box[0], win.top + box[1], win.left + box[2], win.top + box[3])})
+        return out
+
+    def _update_labels(self, win) -> None:
+        """Change the labels alone when the panel stays as it is."""
+        labels = self._labels(win) if win else []
+        if labels != self.labels:
+            self.labels = labels
+            self.post("labels", labels)
 
     def _on_offer(self, win, ids, reads, count, now: float) -> None:
         if not self.layout.confirmed:
@@ -354,6 +396,9 @@ class LiveLoop:
             if self.hidden and self.card and now - self.hidden_at > RESHOW_S:
                 self._show(self.card, win)       # the click wasn't a pick: the offer is still up
             return
+        if changed and self.labels:
+            self.labels = []                                 # not on the new cards while they are scored
+            self.post("labels", [])
         quiet, self.redraw = self.redraw and not changed, False     # same offer, new language: don't log again
         self.shown = offer.ids
         self.shop_on, self.shop_key = False, None          # the offer panel replaces the item panel
@@ -497,16 +542,24 @@ class LiveLoop:
             self._poll_feed(now)
         except Exception:                 # a feed problem must not stop the card reading
             self._error("feed")
-        win = self.window_fn()
-        if not win or not self.foreground_fn(win):
-            self._hide()                 # clicks made in the game just before wait in the queue until it is back
-            return 1.0 if not win else TICK_S
-        ids, reads, count = self._read(win)
-        self._clicks(win)
-        if ids:
-            self._on_offer(win, ids, reads, count, now)
-        else:
-            self._on_nothing(win, reads, now)
+        self.read_ids = win = None           # if a step fails, the labels go
+        try:
+            win = self.window_fn()
+            if not win or not self.foreground_fn(win):
+                self._hide()             # clicks made in the game just before wait in the queue until it is back
+                return 1.0 if not win else TICK_S
+            ids, reads, count = self._read(win)
+            self.read_ids = ids
+            self._clicks(win)
+            if ids:
+                self._on_offer(win, ids, reads, count, now)
+            else:
+                self._on_nothing(win, reads, now)
+        except Exception:
+            self.read_ids = None
+            raise
+        finally:
+            self._update_labels(win)
         return TICK_S
 
 
@@ -604,7 +657,7 @@ def run_loop(loop: LiveLoop, stop: threading.Event, paused=lambda: False) -> Non
     no screen reading and no panels."""
     while not stop.is_set():
         if paused():
-            loop.stop_mouse()        # here too: a tick that was running when Stop was pressed may have turned it on
+            loop.pause()             # here too: a tick that was running when Stop was pressed may have shown a panel
             stop.wait(0.5)
             continue
         try:

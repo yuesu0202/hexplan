@@ -178,6 +178,13 @@ Live helper (2026-12-28). Nothing is typed during a game:
   OCR read all of them exactly. The NA Simplified Chinese client uses Riot's **zh_MY** names, not zh_CN
   (质变：金色 vs 质变：黄金阶); with zh_MY all six titles seen matched exactly.
 - Overlay: shown with WS_EX_NOACTIVATE so it never takes focus from the game; placed right of the last card.
+- Tier labels on the cards (2026-12-31): one small window per card with the tier word, never a number, on the top
+  edge of the card's frame. That place was measured on the LoL wiki's picture of a three-card offer; for four cards it is
+  estimated from the same card size. Every area read from the screen starts lower, so the labels never appear in what
+  the OCR sees. Clicks go through them (WS_EX_LAYERED | WS_EX_TRANSPARENT). A label shows only what the current
+  tick read: a card that can't be read says "not read", and the labels go when the cards do, about 2 s before the panel.
+  Titles are read again when any small part of the title boxes changes, after each click, and every 3 s. (An average over
+  the whole row, used before, could miss one new title among four, for the panel too.)
 - Picks (2026-12-29): the feed has no augments, so a left click on a card followed by the offer closing is the
   pick; a click followed by that card changing is a reroll. Held augments feed the next recommendation (curated
   combos). Rounds: counted from offers; when started mid-game, estimated from the level (Mayhem offers at levels
@@ -221,8 +228,8 @@ Desktop app (0.5.0, 2026-12-29). `hexplan app`, or hexplan.exe (PyInstaller, one
 same live loop:
 - a tray icon (pystray) with status, Settings, My games, the data folder and Quit; one copy at a time (named
   mutex);
-- settings in JSON, saved on every change and applied to the running loop: language override, numbers, item
-  panel, opacity, screenshots, update check, and start with Windows (a Run key, packaged app only);
+- settings in JSON, saved on every change and applied to the running loop: language override, numbers, tier
+  labels, item panel, opacity, screenshots, update check, and start with Windows (a Run key, packaged app only);
 - data in %LOCALAPPDATA%\hexplan for the packaged app;
 - the first start runs `refresh`. Without Git it downloads arammeta's JSON over HTTPS from GitHub
   (`sources/arammeta_http.py`): the HEAD commit from the repo's `info/refs`, files from raw.githubusercontent.com
