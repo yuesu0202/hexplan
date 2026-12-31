@@ -254,3 +254,20 @@ def test_paused_loop_does_not_tick():
     stop.set()
     t.join(2)
     assert ticks == []
+
+
+def test_exe_version_file_accepts_a_beta_version():
+    import ast
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "packaging" / "build.py"
+    spec = importlib.util.spec_from_file_location("packaging_build", path)
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    for version, numbers in (("0.5.0", (0, 5, 0, 0)), ("0.6.0-beta.1", (0, 6, 0, 0)), ("0.6.0rc1", (0, 6, 0, 0)),
+                             ("0.6.0b1", (0, 6, 0, 0)), ("1.2.3.4", (1, 2, 3, 4))):
+        info = ast.parse(build.version_info(version), mode="eval").body                # what PyInstaller evaluates
+        fixed = {k.arg: k.value for k in info.keywords[0].value.keywords}
+        assert ast.literal_eval(fixed["filevers"]) == ast.literal_eval(fixed["prodvers"]) == numbers
+        assert f"'{version}'" in build.version_info(version)
