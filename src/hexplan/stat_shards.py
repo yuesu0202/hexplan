@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .matchup import MOSTLY, _finished
+from .matchup import AD_STAT, AP_STAT, MOSTLY, _finished
 from .static import StaticData
 
 SILVER, GOLD, PRISMATIC = "silver", "gold", "prismatic"
@@ -86,6 +86,7 @@ _STAT = re.compile(r"\s*\d+(?:\.\d+)?%? (" + "|".join(sorted([*_NAMES, *_OTHER],
 _HEALS_ALLIES = re.compile(r"\bHealing or Shielding an ally\b", re.I)
 _TANKY, _NOT_TANKY = {"health", "armor", "mr"}, {"ad", "ap", "attack_speed", "crit", "heal_shield"}
 USED = 1 / 2            # the build uses a stat when at least this share of its finished items gives it
+HYBRID = 2 / 3          # AD and AP both count only when the smaller one is worth at least this share of the other
 CRIT_CAP, ATTACK_SPEED_CAP = 100.0, 3.0      # percent; attacks per second (3.003 in game)
 
 
@@ -111,18 +112,23 @@ def _gives(desc: str) -> set[str]:
 
 
 def used_stats(static: StaticData, items: list[str], physical_share: float | None = None) -> set[str]:
-    """The stats that help this build. items: the finished items held, or the build's. Penetration follows the damage
-    stat the items give, but not for tanks and healers. Both resists count for a tank and for nobody else, except the
-    one that mostly misses the enemies' damage."""
+    """The stats that help this build. items: the finished items held, or the build's. AD and AP both count only for a
+    real hybrid. Penetration follows AD (or crit) and AP, but not for tanks and healers. Both resists count for a tank
+    and for nobody else, except the one that mostly misses the enemies' damage."""
     items = _finished(static, items)
     if not items:
         return set()
     descs = [(static.items.get(i) or {}).get("desc") or "" for i in items]
     gives = [_gives(d) | ({"heal_shield"} if _HEALS_ALLIES.search(d) else set()) for d in descs]
     used = {s for s in _NAMES.values() if sum(s in g for g in gives) / len(items) >= USED}
+    if {"ad", "ap"} <= used:
+        gold = {s: WORTH[s] * sum((static.items[i].get("stats") or {}).get(k, 0) for i in items)
+                for s, k in (("ad", AD_STAT), ("ap", AP_STAT))}
+        used -= {s for s in gold if gold[s] < HYBRID * max(gold.values())}
     tank = sum(bool(g & _TANKY) and not g & _NOT_TANKY for g in gives) / len(items) > 1 / 2
     if not tank and "heal_shield" not in used:
-        used |= {"lethality", "armor_pen_pct"} if "ad" in used else set()
+        physical = "ad" in used or "crit" in used and "ap" not in used      # Runaan's Hurricane gives crit, no AD
+        used |= {"lethality", "armor_pen_pct"} if physical else set()
         used |= {"magic_pen", "magic_pen_pct"} if "ap" in used else set()
     if "crit" in used:
         used.add("crit_damage")

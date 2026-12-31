@@ -24,6 +24,7 @@ ST = StaticData(items={
     "10": _it("50% Attack Speed 45 Magic Resist 20% Tenacity Fray", PercentAttackSpeedMod=0.5, FlatSpellBlockMod=45),
     "11": _it("25 Ability Power 200 Health 20 Ability Haste Starlit Grace Healing or shielding an ally chains", **AP),
     "12": _it("30 Attack Damage 30 Ability Power 25% Attack Speed", **AD, **AP),
+    "13": _it("30 Attack Damage 30 Ability Power 25% Attack Speed", FlatPhysicalDamageMod=30, FlatMagicDamageMod=30),
     "8": _it("35 Attack Damage 35% Armor Penetration", **AD),
 })
 MARKSMAN, ASSASSIN, MAGE, TANK = ["1", "2"], ["3"], ["4", "5"], ["6", "7"]
@@ -74,8 +75,19 @@ def test_builds_at_the_border():
     assert "armor_pen_pct" in used(["1", "10"]) and "mr" not in used(["10"])         # Wit's End is no tank item
     assert not pen & used(["11", "9"]) and not pen & used(["11"])                    # Moonstone Renewer: a healer
     assert "heal_shield" in used(["11"])
-    assert {"ad", "ap", "magic_pen"} <= used(["12", "4"])                            # a hybrid keeps both
-    assert S.pick(["Might Shard", "Ability Power Shard", "Armor Shard"], used(["12", "4"])).best == [0]
+    assert {"ad", "ap", "magic_pen"} <= used(["12"])                                 # a real hybrid keeps both
+    assert S.pick(["Might Shard", "Ability Power Shard", "Armor Shard"], used(["12"])).best == [0]
+    assert "ad" not in used(["12", "4"])                                             # with a mage item: AP
+
+
+def test_a_little_ap_or_ad_does_not_make_a_hybrid():
+    assert "ap" not in used(["13", "1"]) and not {"magic_pen", "ap"} & used(["13", "3"])     # Guinsoo's next to AD
+    assert not {"ad", "lethality"} & used(["13", "5"]) and "magic_pen" in used(["13", "5"])  # and next to AP
+
+
+def test_crit_items_without_ad_still_bring_physical_penetration():
+    assert "armor_pen_pct" in used(["2"]) and "magic_pen" not in used(["2"])
+    assert "lethality" not in used(["2", "4"]) and "magic_pen" in used(["2", "4"])           # a mage with one
 
 
 def test_the_best_shard_for_each_build():
