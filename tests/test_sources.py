@@ -282,6 +282,44 @@ def test_combos_answers_without_combos_are_not_kept(tmp_path):
     assert read_json(arammayhem.fetch(tmp_path, session=site) / "combos.json") == site.combos
 
 
+def test_a_refresh_cut_short_is_finished_at_the_next_start(tmp_path, monkeypatch, static):
+    ids, quiet = sorted(static.champions, key=int), lambda *_: None
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "static.json").write_text(json.dumps(static.__dict__), encoding="utf-8")
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=ids), arammayhem_up=True)
+    pipeline.refresh(tmp_path, log=quiet)
+    shutil.rmtree(tmp_path / "sources" / "tencent")                            # another day
+
+    class Quit(Down):
+        def get(self, *a, **k):
+            raise KeyboardInterrupt
+
+    _fake_sources(monkeypatch, tmp_path, static, Quit(), arammayhem_up=True)
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.refresh(tmp_path, log=quiet)
+    up = Down(up=ids)
+    _fake_sources(monkeypatch, tmp_path, static, up, arammayhem_up=True)
+    pipeline.retry_missing(tmp_path, log=quiet)
+    assert up.calls == ids
+    pipeline.retry_missing(tmp_path, log=quiet)
+    assert up.calls == ids                                                     # done: not again
+
+
+def test_the_analysis_runs_without_the_previous_patch(tmp_path, monkeypatch, static):
+    from hexplan.sources import arammeta_http
+
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=sorted(static.champions)))
+    monkeypatch.setattr(arammeta_http, "previous_patch_commit", lambda patch: ("d" * 40, "16.23"))
+
+    def timeout(*a):
+        raise OSError("timed out")
+
+    monkeypatch.setattr(arammeta_http, "snapshot", timeout)
+    seen = []
+    monkeypatch.setattr(pipeline, "analyze", lambda *a, **k: seen.append(k["old_commit"]) or {})
+    assert pipeline.refresh(tmp_path, log=lambda *_: None)["log_entry"]["previous"] is None and seen == [None]
+
+
 def test_tencent_gives_up_on_error_answers_too(tmp_path):
     class Busy(Down):
         def get(self, url, params=None, headers=None, timeout=None):

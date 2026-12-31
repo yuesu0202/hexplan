@@ -17,7 +17,7 @@ from . import analysis, paths
 from .category import CategoryData, Features, evaluate
 from .model import Model
 from .show import latest_dir
-from .sources import arammayhem, arammeta, read_json
+from .sources import RETRY, arammayhem, arammeta, mark, read_json
 
 CATEGORY_FILE = "category.json"
 
@@ -95,20 +95,16 @@ def fetch_arammayhem(data: Path, static) -> dict:
     return arammayhem.build_tables(raw, data / "processed" / "arammayhem", static, prefer)
 
 
-RETRY = "retry"      # empty file next to the arammayhem releases: the last fetch failed
-
-
 def try_arammayhem(data: Path, static, log) -> dict | None:
     """The curated combos are an extra: without them (or with the last ones) everything else still works."""
-    missing = data / "processed" / "arammayhem" / RETRY
+    unfinished = data / "processed" / "arammayhem" / RETRY
+    mark(unfinished)
     try:
         man = fetch_arammayhem(data, static)
     except Exception as e:
         log(f"arammayhem: failed ({e.__class__.__name__}: {e}); continuing without new combos")
-        missing.parent.mkdir(parents=True, exist_ok=True)
-        missing.touch()
         return None
-    missing.unlink(missing_ok=True)
+    unfinished.unlink(missing_ok=True)
     log(f"arammayhem: {man['rows']['combos']} curated combos ({man['release']})")
     return man
 
@@ -127,13 +123,13 @@ def retry_missing(data: Path, log=print) -> None:
     from .static import load_static
 
     _, man, champions = tc.current_tables(data / "processed" / "tencent")
-    everything = not champions
+    everything = not champions or (data / "processed" / "tencent" / RETRY).is_file()
     combos = data / "processed" / "arammayhem"
     no_combos = latest_dir(combos) is None or (combos / RETRY).is_file()
     if not (everything or man.get("failed") or no_combos):
         return
     static = load_static(data / "static")
-    if everything or man["failed"]:
+    if everything or man.get("failed"):
         log(_tencent_line(tc.update(sorted(static.champions, key=int), data,
                                     only=None if everything else man["failed"])))
     if no_combos:                      # used from the next start: the live helper loads them once
@@ -196,9 +192,13 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
             log(f"previous patch: git failed ({e.__class__.__name__}: {e})")
             prev = None
     else:
-        prev = arammeta_http.previous_patch_commit(man["patch"])
-        if prev:
-            old_api = arammeta_http.snapshot(prev[0], data / "sources" / f"arammeta-{prev[0][:10]}")
+        try:
+            prev = arammeta_http.previous_patch_commit(man["patch"])
+            if prev:
+                old_api = arammeta_http.snapshot(prev[0], data / "sources" / f"arammeta-{prev[0][:10]}")
+        except Exception as e:                       # the same over HTTPS
+            log(f"previous patch: download failed ({e.__class__.__name__}: {e})")
+            prev = None
     if prev:
         log(f"previous patch {prev[1]}: last arammeta snapshot {prev[0][:10]}")
     else:

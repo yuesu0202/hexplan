@@ -15,7 +15,7 @@ from pathlib import Path
 
 import requests
 
-from . import read_csv, read_json, write_csv, write_json
+from . import RETRY, mark, read_csv, read_json, write_csv, write_json
 
 URL = "https://mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank"
 REFERER = "https://101.qq.com/"
@@ -147,7 +147,7 @@ def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: flo
                 path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 got[cid] = data
                 break
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError, AttributeError):
                 if attempt:
                     failed.append(cid)
                     in_a_row += 1
@@ -201,7 +201,12 @@ def update(champion_ids: list[str], data: Path, only: list[str] | None = None, *
     saved data, and tables with fewer champions never replace the current ones. Returns the manifest in use, None if
     there is no data at all."""
     with _UPDATING:                      # the retry at the start and "Update statistics" can meet: one after the other
-        return _update(champion_ids, data, only, **kw)
+        unfinished = data / "processed" / "tencent" / RETRY
+        if only is None:                 # for `only`, the manifest still lists them as failed
+            mark(unfinished)
+        man = _update(champion_ids, data, only, **kw)
+        unfinished.unlink(missing_ok=True)
+        return man
 
 
 def _update(champion_ids: list[str], data: Path, only: list[str] | None, **kw) -> dict | None:
