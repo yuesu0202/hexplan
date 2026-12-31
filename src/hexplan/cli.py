@@ -60,8 +60,6 @@ def _diagnose(args) -> int:
 
 
 def _fetch(args) -> int:
-    from datetime import datetime, timedelta, timezone
-
     from .sources import arammeta, tencent
 
     if args.source in ("arammeta", "all"):
@@ -72,18 +70,21 @@ def _fetch(args) -> int:
               f"{', skipped ' + str(man['skipped_augment_rows']) if man['skipped_augment_rows'] else ''}")
         print(f"  {arammeta.ATTRIBUTION}")
     if args.source in ("arammayhem", "all"):
-        from .pipeline import fetch_arammayhem
+        from .pipeline import try_arammayhem
         static = load_static(args.data / "static") or download_static(args.data / "static")
-        man = fetch_arammayhem(args.data, static)
-        print(f"arammayhem: {man['rows']['combos']} curated combos (editorial, not measured), release {man['release']}"
-              f"; {man['rows_with_unresolved']} with an augment name we could not match")
+        man = try_arammayhem(args.data, static, print)
+        if man:
+            print(f"  editorial, not measured; {man['rows_with_unresolved']} with an augment name we could not match")
+        elif args.source == "arammayhem":
+            return 1
     if args.source in ("tencent", "all"):
         static = load_static(args.data / "static") or download_static(args.data / "static")
-        today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
         ids = sorted(static.champions, key=int)
         print(f"tencent: fetching {len(ids)} champions (about {len(ids) * 0.5 / 60:.0f} min)...", flush=True)
-        raw, failed = tencent.fetch_all(ids, args.data / "sources" / "tencent" / today_cn)
-        man = tencent.build_tables(raw, args.data / "processed" / "tencent", failed)
+        man = tencent.update(ids, args.data)
+        if not man:
+            print("tencent: no answer", file=sys.stderr)
+            return 1
         print(f"tencent: stats date {man['stat_date']}, {man['champions']} champions, rows {man['rows']}"
               + (f", failed {man['failed']}" if man["failed"] else ""))
     return 0
@@ -166,6 +167,10 @@ def _live(args) -> int:
                           file=sys.stderr)
             else:
                 print("Statistics are up to date.", flush=True)
+                if not args.report:
+                    from .pipeline import retry_in_background
+
+                    retry_in_background(args.data)
         if args.report:
             from .live.report import report
 

@@ -13,17 +13,17 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           python-version: "3.12"
-      - run: uv sync --extra live --extra build --extra dev
+      - run: uv sync --locked --extra live --extra build --extra dev
       - run: uv run pytest -q
       - run: uv run python packaging/build.py
       - name: Release notes from CHANGELOG.md
         shell: bash
         run: uv run python packaging/release_notes.py "${GITHUB_REF_NAME}" > notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
           draft: true
           name: hexplan ${{ github.ref_name }}

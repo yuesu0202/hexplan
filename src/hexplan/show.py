@@ -10,6 +10,8 @@ from .static import StaticData
 
 
 def _version_key(name: str):
+    if name == "unknown":              # a download without a date or patch: never better than a real one
+        return (-1, ())
     parts = name.split(".")
     return (0, tuple(int(p) for p in parts)) if all(p.isdigit() for p in parts) else (1, (name,))
 

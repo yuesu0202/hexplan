@@ -45,3 +45,11 @@ def write_json(path: Path, data) -> None:
 
 def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+RETRY = "retry"      # empty file next to a source's tables while it is fetched: still there = failed or cut short
+
+
+def mark(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()

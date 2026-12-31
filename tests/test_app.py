@@ -82,6 +82,10 @@ def test_version_comparison():
     assert update.newer("0.6.0", "0.5.0") and update.newer("v1.0", "0.9.9")
     assert not update.newer("0.5.0", "0.5.0") and not update.newer("", "0.5.0") and not update.newer("0.4.9", "0.5.0")
     assert update.parse_version("v0.10.2") == (0, 10, 2)
+    versions = ["0.5.9", "0.6.0-dev1", "0.6.0-alpha.3", "0.6.0b1", "v0.6.0-beta.2", "0.6.0-beta.10", "0.6.0-rc1",
+                "0.6.0", "0.6.1"]
+    assert sorted(reversed(versions), key=update.order) == versions
+    assert not update.newer("1.0.0", "1.0") and not update.newer("1.0", "1.0.0")
 
 
 def test_update_check_sees_betas_but_not_drafts():
@@ -91,6 +95,45 @@ def test_update_check_sees_betas_but_not_drafts():
             {"tag_name": "notes"}]
     assert update.pick_latest(rels) == {"version": "0.5.1", "url": "u051"}
     assert update.pick_latest([]) is None and update.pick_latest(None) is None
+
+
+def test_final_release_is_offered_to_beta_users():
+    rels = [{"tag_name": "v0.6.0-beta.2"}, {"tag_name": "v0.6.0"}, {"tag_name": "v0.6.0-beta.10"}]
+    assert update.pick_latest(rels)["version"] == "0.6.0" and update.newer("0.6.0", "0.6.0-beta.10")
+    assert update.pick_latest(rels[::2])["version"] == "0.6.0-beta.10"
+
+
+def test_update_check_that_fails_does_not_say_latest_version(tmp_path, monkeypatch):
+    import requests
+
+    from hexplan.live import app as A
+
+    a, shown = _bare_app(tmp_path), []
+    a.release = None
+    a.ov = type("Ov", (), {"post": lambda self, kind, f: f()})()
+    a.notify = lambda text: None
+    a.set_state = lambda state: None
+
+    def answer(status, body=b"[]"):
+        r = requests.Response()
+        r.status_code, r._content = status, body
+        return lambda *x, **k: r
+
+    def offline(*x, **k):
+        raise requests.ConnectionError("offline")
+
+    for get in (offline, answer(403), answer(200, b"<html>"), answer(200),
+                answer(200, b'[{"tag_name": "v99.0"}]')):
+        monkeypatch.setattr(requests, "get", get)
+        a._check_updates(True, shown.append)
+    log = a.log_path.read_text(encoding="utf-8")
+    monkeypatch.setattr(requests, "get", offline)
+    a._check_updates()                                      # the check at start says nothing
+    assert a.log_path.read_text(encoding="utf-8") == log
+    failed = A.tr("check_failed", A.EN)
+    assert shown == [failed] * 3 + [A.tr("up_to_date", A.EN), A.tr("update_tip", A.EN, v="99.0")]
+    assert a.release["version"] == "99.0" and "offline" in a.log_path.read_text(encoding="utf-8")
+    assert len({A.tr("check_failed", lg) for lg in (A.EN, A.HANS, A.HANT)}) == 3
 
 
 def test_packaged_app_keeps_files_in_local_app_data(monkeypatch, tmp_path):
@@ -162,6 +205,25 @@ def test_failed_first_download_retries_unless_part_of_it_arrived(tmp_path, monke
     assert "git died" in a.log_path.read_text(encoding="utf-8")
 
 
+def test_a_missing_source_is_retried_without_holding_up_the_start(tmp_path, monkeypatch):
+    import threading
+
+    from hexplan import pipeline
+
+    a, go, done = _bare_app(tmp_path), threading.Event(), threading.Event()
+    monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: None)
+
+    def retry(data, log):
+        go.wait(5)
+        done.set()
+        raise RuntimeError("still down")
+
+    monkeypatch.setattr(pipeline, "retry_missing", retry)
+    assert a._ensure_data() is True and not done.is_set()
+    go.set()
+    assert done.wait(5)
+
+
 def test_status_follows_games_and_stop(tmp_path):
     from hexplan.live import app as A
 
@@ -184,7 +246,8 @@ def test_paused_loop_does_not_tick():
     from hexplan.live.runner import run_loop
 
     ticks, stop = [], threading.Event()
-    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "on_error": None})()
+    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "stop_mouse": lambda self: None,
+                         "on_error": None})()
     t = threading.Thread(target=run_loop, args=(loop, stop), kwargs={"paused": lambda: True})
     t.start()
     stop.wait(0.3)

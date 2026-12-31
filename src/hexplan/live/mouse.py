@@ -1,8 +1,9 @@
 """Left clicks while an augment offer is on screen, to know which card was picked.
 
 Polls the left mouse button state (GetAsyncKeyState) and the cursor position about 60 times a second, and only
-while an offer is visible. No hooks, no input is sent, and nothing is recorded outside offers. Clicks are
-mapped to cards by card_at().
+while an offer is visible and the game is in front. In any other window neither is read, so an offer can stay open
+in the background and the first click back in the game still counts. No hooks, no input is sent, and nothing is
+recorded outside offers. Clicks are mapped to cards by card_at().
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import threading
 import time
 from collections import deque
 
+from .capture import game_in_front
 from .layout import Layout
 
 POLL_S = 0.016
@@ -33,7 +35,8 @@ def card_at(x: int, y: int, win, layout: Layout, count: int) -> int | None:
 
 
 class MouseWatcher:
-    def __init__(self):
+    def __init__(self, in_front=game_in_front):
+        self.in_front = in_front
         self.clicks: deque = deque(maxlen=32)
         self.active = threading.Event()
         self._stop = threading.Event()
@@ -54,6 +57,10 @@ class MouseWatcher:
             if not self.active.is_set():
                 was_down = False
                 self.active.wait(0.2)
+                continue
+            if not self.in_front():
+                was_down = True              # a button held while the game comes to the front is not a new click
+                time.sleep(POLL_S)
                 continue
             down = bool(user32.GetAsyncKeyState(button) & 0x8000)
             if down and not was_down and user32.GetCursorPos(ctypes.byref(pt)):
