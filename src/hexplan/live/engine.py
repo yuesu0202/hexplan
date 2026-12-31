@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .. import recommend as R
 from . import i18n, icons
+from .match import normalize, split_ids
 from ..model import Model, score_offers
 from ..show import latest_dir
 from ..sources import read_json
@@ -73,19 +74,21 @@ class Recommender:
         return {a: [self.static.augments[a]["name"]] + [n[a] for n in other.values() if n.get(a)]
                 for a in self.mayhem_ids()}
 
+    def rarities(self) -> dict[str, str]:
+        return {a: x["rarity"] for a, x in self.static.augments.items() if x.get("rarity")}
+
     def detect_locale(self, reads: list[dict]) -> str:
         """Which language the card titles were in: the locale whose names equal the most reads."""
-        from .match import normalize
-
         votes = {}
         for r in reads:
             aid, text = r.get("augment_id"), normalize(r.get("text", ""))
             if not aid or not text:
                 continue
-            if normalize(self.static.augments.get(aid, {}).get("name", "")) == text:
+            reads_as = lambda names: any(normalize(names.get(a) or "") == text for a in split_ids(aid))
+            if reads_as({a: x.get("name") for a, x in self.static.augments.items()}):
                 votes["en_us"] = votes.get("en_us", 0) + 1
             for loc, names in (self.static.augment_names or {}).items():
-                if normalize(names.get(aid, "")) == text:
+                if reads_as(names):
                     votes[loc] = votes.get(loc, 0) + 1
         if votes:
             self.client_locale = max(votes, key=votes.get)
@@ -114,6 +117,8 @@ class Recommender:
     def display_name(self, aid: str | None) -> str:
         if not aid:
             return "?"
+        if len(split_ids(aid)) > 1:       # augments sharing a title: both names, or one if they read the same here
+            return " / ".join({normalize(n): n for n in map(self.display_name, split_ids(aid))}.values())
         en = (self.static.augments.get(aid) or {}).get("name", aid)
         local = (self.static.augment_names or {}).get(self.locale, {}).get(aid)
         return local if local and self.locale != "en_us" else en
@@ -238,8 +243,9 @@ class Recommender:
         for aid in offered:
             a = st.augments.get(aid or "") or {}
             cards.append({"augment_id": aid, "name": self.display_name(aid), "name_en": a.get("name", "?"),
-                          "rarity": a.get("rarity", ""), "score": None, "tier": "not read" if aid is None
-                          else "no data", "verdict": "unread" if aid is None else "nodata", "hints": []})
+                          "rarity": a.get("rarity", ""), "score": None,
+                          "tier": "not read" if aid is None else "unsure" if len(split_ids(aid)) > 1 else "no data",
+                          "verdict": "unread" if aid is None else "nodata", "hints": []})
         out = {"champion_id": cid, "champion": self.champion_display(cid), "round": rnd,
                "round_estimated": round_estimated, "patch": self.patch, "cards": cards, "best": None,
                "tie_break": None, "pick": None, "plan": [], "advice": "", "reason": "",
@@ -256,7 +262,8 @@ class Recommender:
         for c in cards:
             r = by_id.get(c["augment_id"])
             if r:
-                c.update(score=r["score"], verdict=r["verdict"], games=r.get("games"), tier=tier(r["score"]))
+                c.update(score=r["score"], verdict=r["verdict"], games=r.get("games"),
+                         tier=c["tier"] if r["score"] is None else tier(r["score"]))
             if c["augment_id"] and held:
                 c["combos"] = self._held_combos(cid, c["augment_id"], held)
                 c["hints"] = [self._combo_text(x) for x in c["combos"]]

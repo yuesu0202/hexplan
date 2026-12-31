@@ -22,7 +22,8 @@ FG = "#e5e7eb"
 DIM = "#9ca3af"
 LINK = "#7cb3ff"
 VERDICT_COLOR = {"best": "#4ade80", "ok": FG, "reroll": DIM, "nodata": DIM, "unread": DIM}
-TIER_COLOR = {"strong": "#bbf7d0", "good": FG, "average": FG, "weak": DIM, "no data": DIM, "not read": DIM}
+TIER_COLOR = {"strong": "#bbf7d0", "good": FG, "average": FG, "weak": DIM, "no data": DIM, "unsure": DIM,
+              "not read": DIM}
 WIDTH_H = 0.30          # window width as a share of the game window height
 MIN_WIDTH = 240
 ICON_W = 0.085       # item picture size as a share of the panel width (about 28 px at 1080p)
