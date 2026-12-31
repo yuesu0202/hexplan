@@ -53,13 +53,15 @@ def games(log_path: Path) -> list[dict]:
 
 def report(log_path: Path, data_root: Path | None = None) -> str:
     from ..static import load_static
+    from .match import split_ids
 
     gs = games(log_path)
     if not gs:
         return f"No games logged yet in {log_path}. Run `hexplan live` while you play."
     static = load_static(data_root / "static") if data_root else None
     champ = lambda c: static.champion_name(c) if static and c else (c or "?")
-    aug = lambda a: (static.augments.get(a) or {}).get("name", a) if static and a else (a or "?")
+    aug = lambda a: " / ".join((static.augments.get(x) or {}).get("name", x) if static else x
+                               for x in split_ids(a or "?"))
     picks = [p for g in gs for p in g["picks"]]
     seen = [p for p in picks if p.get("picked")]
     followed = [p for p in seen if p.get("followed")]

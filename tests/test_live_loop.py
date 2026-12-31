@@ -16,7 +16,7 @@ from hexplan.live import layout as L
 from hexplan.live.capture import Window
 from hexplan.live.match import AugmentMatcher
 from hexplan.live.report import games, report
-from hexplan.live.runner import GameLog, LiveLoop
+from hexplan.live.runner import GameLog, LiveLoop, run_loop
 from hexplan.static import StaticData
 
 NAMES = {"1": "Blunt Force", "2": "Mind to Matter", "3": "Leg Day", "4": "Transmute: Gold", "5": "Eureka",
@@ -237,6 +237,139 @@ def test_game_window_in_background_hides_panel(tmp_path):
     front["yes"] = False
     _run(loop, clock, 2)
     assert posts == ["show", "hide"]
+
+
+def _mouse_loop(tmp_path, **kw):
+    clock, screen, mouse = Clock(), Screen(), Mouse()
+    game = {"win": WIN, "front": True}
+    loop = LiveLoop(Rec(), AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    echo=lambda s: None, grabber=screen, window_fn=lambda: game["win"],
+                    foreground_fn=lambda w: game["front"], mouse=mouse, clock=clock, **{"feed": Feed(clock), **kw})
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 2)
+    assert mouse.active.is_set()
+    return loop, clock, screen, mouse, game
+
+
+def test_a_card_clicked_just_before_minimizing_is_the_pick(tmp_path):
+    loop, clock, screen, mouse, game = _mouse_loop(tmp_path)
+    mouse.click_card(2)
+    game["win"] = None                                       # minimized: no window to map the click to yet
+    _run(loop, clock, 10)
+    game["win"], screen.offer = WIN, None
+    _run(loop, clock, 14)
+    assert loop.session.held == ["3"]
+
+
+def test_a_new_game_starts_without_clicks_from_the_last_one(tmp_path):
+    loop, clock, screen, mouse, game = _mouse_loop(tmp_path)
+    mouse.click_card(2)
+    game["win"] = None                                       # the game closes with the offer up
+    _run(loop, clock, 30)
+    screen.offer = None
+    loop.feed = Feed(Clock())                                # the next one starts: game time is low again
+    _run(loop, clock, 32)
+    assert not mouse.active.is_set() and not mouse.clicks
+    game["win"] = WIN
+    _run(loop, clock, 36)
+    assert not mouse.active.is_set() and loop.session.held == []
+
+
+def test_the_first_click_back_in_the_game_counts(tmp_path):
+    loop, clock, screen, mouse, game = _mouse_loop(tmp_path)
+    game["front"] = False
+    _run(loop, clock, 30)
+    assert mouse.active.is_set()                             # the watcher waits for the game to be in front
+    game["front"] = True
+    mouse.click_card(1)                                      # before the cards are read again
+    screen.offer = None
+    _run(loop, clock, 34)
+    assert loop.session.held == ["2"]
+
+
+def test_a_card_clicked_just_before_switching_away_is_the_pick(tmp_path):
+    loop, clock, screen, mouse, game = _mouse_loop(tmp_path)
+    mouse.click_card(2)                                      # made in the game, not handled yet ...
+    game["front"] = False                                    # ... when the player switches away
+    _run(loop, clock, 10)
+    game["front"], screen.offer = True, None
+    _run(loop, clock, 14)
+    assert loop.session.held == ["3"]
+
+
+def test_clicks_are_not_read_after_the_game_ends_or_the_helper_stops(tmp_path):
+    loop, clock, screen, mouse, _ = _mouse_loop(tmp_path)
+    loop.feed.result = "Win"                                 # the game ends with the cards still up
+    _run(loop, clock, 4)
+    assert not mouse.active.is_set()
+
+    mouse.active.set()                                       # Stop pressed while a tick was turning it on
+    stop = threading.Event()
+    t = threading.Thread(target=run_loop, args=(loop, stop), kwargs={"paused": lambda: True})
+    t.start()
+    stop.wait(0.2)
+    stop.set()
+    t.join(2)
+    assert not mouse.active.is_set()
+
+
+def test_a_click_before_stop_is_not_a_pick_after_start(tmp_path):
+    loop, clock, screen, mouse, _ = _mouse_loop(tmp_path)
+    mouse.click_card(1)                                      # a stray click: the cards stay
+    _run(loop, clock, 4)
+    loop.stop_mouse()                                        # Stop; the real pick is not seen
+    screen.offer = None
+    _run(loop, clock, 10)                                    # Start
+    assert loop.session.held == [] and loop.session.unknown_picks == 1
+
+
+def test_clicks_stop_when_the_api_goes_away_and_the_cards_close(tmp_path):
+    loop, clock, screen, mouse, _ = _mouse_loop(tmp_path)
+    loop.feed.fetch = lambda: None
+    screen.offer = None
+    _run(loop, clock, 6)
+    assert not mouse.active.is_set()
+
+
+def test_mouse_watcher_reads_nothing_outside_the_game(monkeypatch):
+    from hexplan.live import mouse as M
+
+    # (game in front, button down) at each poll
+    polls = deque([(True, 0), (True, 1), (True, 0),          # a click in the game
+                   (False, 1), (False, 0), (False, 1),       # clicks elsewhere, the last one held ...
+                   (True, 1), (True, 0),                     # ... while the game comes to the front
+                   (True, 1), (True, 0)])                    # another click in the game
+    read = []
+
+    class KeyState:
+        def __call__(self, button):
+            in_front, down = polls.popleft()
+            read.append(in_front)
+            if not polls:
+                watcher.stop()
+            return -0x8000 if down else 0
+
+    class User32:
+        GetAsyncKeyState = KeyState()
+
+        def GetSystemMetrics(self, i):
+            return 0
+
+        def GetCursorPos(self, pt):
+            return 1
+
+    def in_front():
+        if not polls[0][0]:
+            polls.popleft()
+            return False
+        return True
+
+    monkeypatch.setattr(M.sys, "platform", "linux")          # no polling thread: _run is called here
+    monkeypatch.setattr(M.ctypes, "windll", type("W", (), {"user32": User32()})(), raising=False)
+    watcher = M.MouseWatcher(in_front=in_front)
+    watcher.active.set()
+    watcher._run()
+    assert read == [True] * 7 and len(watcher.take()) == 2
 
 
 def test_feed_and_scoring_errors_do_not_stop_card_reading(tmp_path):

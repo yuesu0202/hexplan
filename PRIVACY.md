@@ -9,8 +9,8 @@ hexplan runs on your computer and keeps what it records there.
 - **Riot's local Live Client Data API** (`https://127.0.0.1:2999`), which the game provides for tools like this:
   your champion, items, level, game time, whether you are dead, the result, and every player's champion and
   items. It never leaves your computer.
-- **Mouse clicks**, and only their position, only while augment cards are on screen, to know which card you
-  picked.
+- **Mouse clicks**, and only their position, only while augment cards are on screen (and about two seconds more,
+  until hexplan is sure they are gone) and the game window is in front, to know which card you picked.
 
 It does not read game memory, inject anything, or send keyboard or mouse input.
 

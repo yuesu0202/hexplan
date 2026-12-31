@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .match import same_card, split_ids
+
 CLOSE_S = 2.0
 LATE_S = 90.0
 ROUND_LEVELS = (3, 7, 11, 15)
@@ -77,12 +79,15 @@ class Session:
         """Returns the offer and whether its cards changed (new round or reroll)."""
         cur = self.current
         if cur and len(ids) == len(cur.ids):
-            same = sum(a == b and a is not None for a, b in zip(ids, cur.ids))
+            # a shared title settled before stays settled when the other cards no longer tell
+            ids = tuple(b if a and len(split_ids(a)) > 1 and same_card(a, b) else a for a, b in zip(ids, cur.ids))
+            same = sum(same_card(a, b) for a, b in zip(ids, cur.ids))
             known = sum(a is not None for a in ids)
             if same >= max(1, known - 1):
                 changed = [i for i, (a, b) in enumerate(zip(ids, cur.ids)) if a != b and a is not None]
                 if changed:
-                    filled = all(cur.ids[i] is None for i in changed)    # a card read now that wasn't before
+                    # cards read (or settled) now that weren't before
+                    filled = all(cur.ids[i] is None or same_card(ids[i], cur.ids[i]) for i in changed)
                     if not filled:
                         cur.rerolls += 1
                         if cur.clicked in changed:                       # that click was the reroll button
@@ -115,7 +120,8 @@ class Session:
         """All known cards of the new offer were in the previous one, and at least two are known (a new round's
         cards are random, so this doesn't happen by chance)."""
         known = [a for a in ids if a]
-        return len(ids) == len(prev.ids) and len(known) >= 2 and set(known) <= set(a for a in prev.ids if a)
+        return len(ids) == len(prev.ids) and len(known) >= 2 and all(any(same_card(a, b) for b in prev.ids)
+                                                                              for a in known)
 
     def on_click(self, index: int | None) -> None:
         if self.current is not None and index is not None and index < len(self.current.ids):

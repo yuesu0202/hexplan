@@ -1,0 +1,60 @@
+name: ci
+
+# Every pull request and every push to main: the full test suite on Windows (the app's platform), with the
+# locked dependencies. After a merge to main, also the real exe build and its self-test; the zip is kept as a
+# workflow artifact for a few days (for trying a build; releases stay manual, see release.yml).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra live --extra dev
+      - name: Every module imports (catches a syntax error in code no test reaches)
+        run: uv run python -m compileall -q src packaging
+      - run: uv run pytest -q
+
+  build:
+    name: build
+    needs: tests
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra live --extra build
+      - name: Build hexplan.exe and run its self-test
+        run: uv run python packaging/build.py
+      - name: Self-test must say ok
+        shell: bash
+        run: grep -q '^ok hexplan' build/selftest.txt && cat build/selftest.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: hexplan-win64-${{ github.sha }}
+          path: dist/hexplan-*-win64.zip
+          retention-days: 5
+          if-no-files-found: error
