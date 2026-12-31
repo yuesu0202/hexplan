@@ -169,6 +169,9 @@ Archangel's Staff counts as Seraph's Embrace, and upgraded boots as the boots th
 left to add, the best items of the champion's other builds follow, else its usual items, if they win more than average
 and suit the held ones. With six finished items there is no item line, and upgrade and quest lines say that the slots
 are full; the enemy lines stay, as ideas for a swap.
+Stat Bonus (`stat_bonus.py`, 2026-12-31), the item that opens a Stat Anvil, is suggested only when no item line is
+left, at level 9 and with its price in gold. A rule: by the LoL wiki's gold values an average silver shard is worth
+about 370 of its 750 gold and a gold one about 1,100, and the chances of the tiers are unknown.
 
 Live helper (2026-12-28). Nothing is typed during a game:
 - Cards: screen pixels of the three title boxes, read with RapidOCR (recognition only, about 10 ms per card),

@@ -194,7 +194,7 @@ class Shopper(Rec):
         left = [i for i in self.left if i not in (items or [])]
         return {"champion": "Ahri", "lang": "en", "plan": left, "panel_plan": left}
 
-    def shop(self, cid, items=None, held=None, enemies=None):
+    def shop(self, cid, items=None, held=None, enemies=None, stat_bonus=False):
         return {"shop": True, **self._say(items)}
 
     def after_pick(self, cid, aid, items=None, enemies=None):
