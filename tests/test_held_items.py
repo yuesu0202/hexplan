@@ -129,6 +129,7 @@ def test_the_item_panel_shows_only_what_you_still_need(tmp_path):
     r.item_ids = {"Infinity Edge": "1", "Bloodthirster": "4"}
     out = r._panel_plan(["- Next item (Crit, you have Infinity Edge): Bloodthirster"], ["223001"])
     assert "Infinity Edge" in out["panel_plan"][0] and out["panel_icons"] == [["4"]]       # pictures: only what to buy
+    assert r._panel_plan(["- Quest requirement: Bloodthirster; your slots are full without it."])["panel_icons"] == [[]]
     links = lambda items: [ln for ln in r.shop("22", items, ["a"])["panel_plan"] if "augment" in ln]
     assert len(links([])) == 1 and links(["223001"]) == [] and links(["2", "4", "5", "6", "7", "9"]) == []
 

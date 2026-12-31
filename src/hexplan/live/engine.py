@@ -187,10 +187,10 @@ class Recommender:
         match does not depend on the translation."""
         have = held_names(self.static, owned or [])
         text, pics = [], []
-        for ln in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
-            ln = i18n.plan_line(ln, self.lang, self.augment_by_english, self.champion_by_english)
+        for plain in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
+            ln = i18n.plan_line(plain, self.lang, self.augment_by_english, self.champion_by_english)
             pics.append([i for i in icons.find_items(ln, getattr(self, "item_ids", {}))
-                         if not is_held(self.static, i, have)])
+                         if not is_held(self.static, i, have) and "slots are full" not in plain])
             text.append(self.localize(ln))
         return {"panel_plan": text, "panel_icons": pics, "icon_dir": str(getattr(self, "icon_dir", ""))}
 
