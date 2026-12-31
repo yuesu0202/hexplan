@@ -111,3 +111,61 @@ def test_matchup_items_can_be_held_together():
     only = M.lines(ST, "22", m, {"3036": 0.4, "3031": 0.5}, ["3033"], CRIT, SEEN)
     assert not any(ln.startswith("Enemy tanks") for ln in only)
     assert "Lord Dominik's Regards" not in line(["3033"]) and "Blade of The Ruined King" in line(["3033"])
+
+
+def _damage_line(tmp_path, enemies, core, option="3031"):
+    """The damage line of the whole plan for champion 22, whose only build is `core`, then `option`."""
+    import csv
+
+    from hexplan.recommend import plan
+
+    am = tmp_path / "processed" / "arammeta" / "16.24"
+    am.mkdir(parents=True, exist_ok=True)
+    (am / "manifest.json").write_text('{"patch": "16.24"}', encoding="utf-8")
+    usual = [{"champion_id": c, "kind": "item", "items": i, "pick": p, "lift": 0} for c, u in USUAL.items()
+             for i, p in u.items()]
+    group = [{"champion_id": "22", "group": "g", "group_name": "AD", "core": core, "group_games": 9000,
+              "group_lift": 0.02, "option_item": option, "option_games": 5000, "option_pick": 0.5, "option_lcb": 0.02,
+              "option_lift": 0.02}]
+    for file, rows in (("champion_items.csv", usual), ("item_groups.csv", group)):
+        with (am / file).open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, rows[0])
+            w.writeheader()
+            w.writerows(rows)
+    lines = plan("22", "", ST, tmp_path, None, enemies=[(c, []) for c in enemies])
+    assert any(ln.startswith("- Items (AD): ") for ln in lines)
+    (line,) = [ln[2:] for ln in lines if ln.startswith("- Enemy damage")]
+    return line
+
+
+PHYSICAL, MAGIC = ["1", "2", "3", "4", "5"], ["10", "10", "10", "10", "10"]
+
+
+def test_damage_line_does_not_contradict_the_shown_build(tmp_path):
+    line = _damage_line(tmp_path, MAGIC, core="3153+6333")                   # Death's Dance: armor in the core
+    assert line == "Enemy damage mostly magic (5 of 5): prefer magic resist for other items (Mercury's Treads)"
+    assert i18n.plan_line(line, i18n.HANS) == "对面多为魔法伤害（5/5）：其他装备优先出魔抗（Mercury's Treads）"
+    assert i18n.plan_line(line, i18n.HANT) == "對面多為魔法傷害（5/5）：其他裝備優先出魔抗（Mercury's Treads）"
+    line = _damage_line(tmp_path, PHYSICAL, core="3153+4401")                # Force of Nature: magic resist
+    assert line == "Enemy damage mostly physical (5 of 5): prefer armor for other items (Plated Steelcaps)"
+    assert i18n.plan_line(line, i18n.HANS) == "对面多为物理伤害（5/5）：其他装备优先出护甲（Plated Steelcaps）"
+    assert i18n.plan_line(line, i18n.HANT) == "對面多為物理傷害（5/5）：其他裝備優先出護甲（Plated Steelcaps）"
+
+
+def test_damage_line_stays_when_the_build_does_not_contradict_it(tmp_path):
+    line = _damage_line(tmp_path, MAGIC, core="3153+4401")
+    assert line == "Enemy damage mostly magic (5 of 5): magic resist, not armor (Mercury's Treads)"
+    assert i18n.plan_line(line, i18n.HANS) == "对面多为魔法伤害（5/5）：出魔抗，不出护甲（Mercury's Treads）"
+    assert i18n.plan_line(line, i18n.HANT) == "對面多為魔法傷害（5/5）：出魔抗，不出護甲（Mercury's Treads）"
+    line = _damage_line(tmp_path, PHYSICAL, core="3153+6333")
+    assert line == "Enemy damage mostly physical (5 of 5): armor, not magic resist (Plated Steelcaps)"
+    assert i18n.plan_line(line, i18n.HANT).startswith("對面多為物理傷害（5/5）：出護甲，不出魔抗（")
+    # another mode's item with the same name gives only armor: the one in the build doesn't
+    ST.items.update({"3190": _item("Locket", stats={"FlatArmorMod": 25, "FlatSpellBlockMod": 25}),
+                     "773190": _item("Locket", stats={"FlatArmorMod": 25})})
+    try:
+        assert ", not armor" in _damage_line(tmp_path, MAGIC, core="3153+3190")
+    finally:
+        del ST.items["3190"], ST.items["773190"]
+    # a next item with the wrong resist is left out of the advice, so it doesn't change the line
+    assert ", not armor" in _damage_line(tmp_path, MAGIC, core="3153+3031", option="6333")
