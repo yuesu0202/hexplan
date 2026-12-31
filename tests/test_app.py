@@ -26,6 +26,15 @@ def test_version_comparison():
     assert update.parse_version("v0.10.2") == (0, 10, 2)
 
 
+def test_update_check_sees_betas_but_not_drafts():
+    rels = [{"tag_name": "v0.5.0", "prerelease": True, "html_url": "u050"},
+            {"tag_name": "v0.6.0", "draft": True, "html_url": "draft"},
+            {"tag_name": "v0.5.1", "prerelease": True, "html_url": "u051"},
+            {"tag_name": "notes"}]
+    assert update.pick_latest(rels) == {"version": "0.5.1", "url": "u051"}
+    assert update.pick_latest([]) is None and update.pick_latest(None) is None
+
+
 def test_packaged_app_keeps_files_in_local_app_data(monkeypatch, tmp_path):
     monkeypatch.delenv("HEXPLAN_DATA", raising=False)
     monkeypatch.delenv("HEXPLAN_HOME", raising=False)

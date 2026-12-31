@@ -11,7 +11,8 @@ import re
 from . import __version__
 
 REPO = "yuesu0202/hexplan"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+# The list, not /releases/latest: that one skips pre-releases (betas), so a beta would never be announced.
+RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 
 
@@ -25,17 +26,28 @@ def newer(latest: str, current: str = __version__) -> bool:
     return bool(a) and a > b
 
 
+def pick_latest(releases: list[dict]) -> dict | None:
+    """The highest-numbered published release (betas included, drafts never), as {'version', 'url'}."""
+    best = None
+    for d in releases or []:
+        if not isinstance(d, dict) or d.get("draft"):
+            continue
+        v = str(d.get("tag_name", "")).lstrip("v")
+        if parse_version(v) and (best is None or parse_version(v) > parse_version(best["version"])):
+            best = {"version": v, "url": d.get("html_url") or RELEASES_PAGE}
+    return best
+
+
 def latest_release(timeout: float = 5.0) -> dict | None:
-    """{'version', 'url'} of the latest published release, or None (offline, no release yet)."""
+    """{'version', 'url'} of the newest published release, or None (offline, no release yet)."""
     try:
         import requests
 
-        r = requests.get(LATEST_URL, timeout=timeout,
+        r = requests.get(RELEASES_URL, timeout=timeout,
                          headers={"User-Agent": "hexplan-research", "Accept": "application/vnd.github+json"})
         if r.status_code != 200:
             return None
-        d = r.json()
-        return {"version": str(d.get("tag_name", "")).lstrip("v"), "url": d.get("html_url") or RELEASES_PAGE}
+        return pick_latest(r.json())
     except Exception:
         return None
 
