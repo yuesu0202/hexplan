@@ -303,10 +303,12 @@ class App:
 
     # --- workers ---
     def _ensure_data(self) -> bool:
+        from ..pipeline import retry_in_background
         from .runner import update_reason
 
         reason = update_reason(self.data_root)
         if not reason:
+            retry_in_background(self.data_root, log=self.echo)
             return True
         retry = getattr(self, "_download_failed", False)
         self.set_state("downloading")
@@ -316,7 +318,7 @@ class App:
         try:
             from ..pipeline import refresh
 
-            refresh(self.data_root, out=self.data_root / "FINDINGS.md", tencent=True)
+            refresh(self.data_root, out=self.data_root / "FINDINGS.md", tencent=True, log=self.echo)
             return True
         except Exception as e:
             self.echo(f"Refresh failed: {e.__class__.__name__}: {e}")

@@ -29,9 +29,9 @@ Delete the folder to remove all of it.
 
 ## What goes over the network
 
-- **Statistics**, downloaded about once a patch: Data Dragon and CommunityDragon (Riot's public game data),
-  AramMeta, arammayhem.com and Tencent's public pages. These are plain downloads, with no account or
-  identifier.
+- **Statistics**, downloaded about once a patch: Data Dragon, Riot's developer site and CommunityDragon (public game
+  data), AramMeta (from GitHub), arammayhem.com and Tencent's public pages. Each start also asks Data Dragon for the
+  current patch, and tries a source again that was down. These are plain downloads, with no account or identifier.
 - **Update check**: one request to GitHub's public API for the latest version number. You can turn it off in
   Settings.
 

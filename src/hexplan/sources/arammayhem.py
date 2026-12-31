@@ -27,13 +27,22 @@ def fetch(cache_root: Path, session=None) -> Path:
     index.raise_for_status()
     release = re.sub(r"[^0-9A-Za-z_-]", "_", index.json().get("releaseId", "unknown"))
     out = cache_root / release
-    if not (out / "combos.json").is_file():
+    if not _has_rows(out / "combos.json"):
         resp = session.get(f"{BASE}/latest/combos.json", timeout=60)
         resp.raise_for_status()
+        if not resp.json().get("rows"):  # don't keep an error answer for the whole release
+            raise ValueError("combos.json has no combos")
         out.mkdir(parents=True, exist_ok=True)
         (out / "combos.json").write_bytes(resp.content)
         (out / "index.json").write_bytes(index.content)
     return out
+
+
+def _has_rows(path: Path) -> bool:
+    try:
+        return bool(read_json(path).get("rows"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _norm(s: str) -> str:

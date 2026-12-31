@@ -101,7 +101,8 @@ suggestion, and leaves the choice to you.
 check the source and the GitHub Actions build that made the zip, or run it from source (see below).
 
 **How often do the statistics update?** Each start checks for a new patch and refreshes then (a few minutes).
-*Settings > Update statistics* does it by hand.
+*Settings > Update statistics* does it by hand. If a source is down, hexplan keeps its last data and tries it again
+at the next start.
 
 **What do strong / good / average / weak mean?** How much more often the champion wins with that augment than
 its average, for that pick round, after correcting for small samples. *Settings > Show win-rate numbers* shows
