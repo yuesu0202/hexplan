@@ -22,6 +22,7 @@ from .match import same_card, split_ids
 
 CLOSE_S = 2.0
 LATE_S = 90.0
+NEW_GAME_S = 120.0        # the game clock this far behind the real one since the last look: another game
 ROUND_LEVELS = (3, 7, 11, 15)
 ROUNDS = len(ROUND_LEVELS)
 
@@ -51,12 +52,20 @@ class Session:
     current: Offer | None = None
     joined_late: bool | None = None
     last_game_time: float | None = None
+    last_feed: float | None = None
     held: list[str] = field(default_factory=list)
     unknown_picks: int = 0
 
-    def on_feed(self, game_time: float) -> bool:
-        """Returns True when a new game started (game time went backwards)."""
+    def on_feed(self, game_time: float, now: float | None = None) -> bool:
+        """Returns True when a new game started: game time went backwards, or (after hexplan was stopped for a
+        while) it moved on much less than the real time `now`. A paused game doesn't count while hexplan looks on,
+        since only the time between two looks is compared; one paused for minutes while hexplan is stopped does, and so
+        may a game in which the computer slept."""
         started = self.last_game_time is not None and game_time + 5 < self.last_game_time
+        if now is not None:
+            if self.last_feed is not None:
+                started |= (now - self.last_feed) - (game_time - self.last_game_time) > NEW_GAME_S
+            self.last_feed = now
         if started:
             self.offers, self.current, self.joined_late = [], None, None
             self.held, self.unknown_picks = [], 0

@@ -232,7 +232,7 @@ class LiveLoop:
         st = parse(raw, self.rec.static) if raw else None
         if not st:
             return
-        new_game = self.session.on_feed(st.game_time)
+        new_game = self.session.on_feed(st.game_time, now)
         if new_game or not self.started:
             self.started, self.ended, self.shown = True, False, None
             if new_game:
