@@ -269,11 +269,11 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
             if missing and len(missing) < len(core) and can_add(static, missing, have) and not left:
                 return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
                         + then(rows, have | set(core))]
-        if complete:
+        fit = {k: rows for k, rows in groups.items() if can_add(static, core_of(rows), have)}
+        if complete or groups and not fit:                  # done, or what is held rules out every known core
             nxt = _other_items(groups, static, have, avoid, usual or [])
             return ["Next item (other good items): " + " or ".join(pp(o) for o in nxt)] if nxt else []
-        groups = {k: rows for k, rows in groups.items() if can_add(static, core_of(rows), have)}
-        ranked = ranked_groups(groups)
+        groups, ranked = fit, ranked_groups(fit)
     lines = []
     key = augment_group(groups, static, aug)
     if key and holds_build(ranked[0], groups[key], have):
@@ -371,8 +371,11 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
     items = champion_rows(am / "champion_items.csv", cid) if am else []
     label, ups = upgrade_items(static, augment_id)
     names, full = held_names(static, owned or []), slots_full(static, owned or [])
-    held_ups = [i for i in ups if is_held(static, i, names)]
-    if held_ups:
+    there = held_names(static, owned or [], spent=False)
+    held_ups = [i for i in ups if is_held(static, i, there)]
+    if any(is_held(static, i, names) for i in ups) and not held_ups:
+        pass                                                # its quest took the item: nothing to build, nothing held
+    elif held_ups:
         what = static.item_name(ups[0]) if len(ups) == 1 else label
         lines.append(f"- This augment upgrades {what}: you have {static.item_name(held_ups[0])}.")
     elif ups and full:
@@ -397,7 +400,8 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
                          "only take it if you plan to build it.")
     for iid in quest_items(static, augment_id):
         if is_held(static, iid, names):
-            lines.append(f"- Quest requirement: you have {static.item_name(iid)}.")
+            if is_held(static, iid, there):
+                lines.append(f"- Quest requirement: you have {static.item_name(iid)}.")
             continue
         if full:
             lines.append(f"- Quest requirement: {static.item_name(iid)}; your slots are full without it.")

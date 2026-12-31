@@ -12,6 +12,7 @@ from hexplan import matchup
 from hexplan.item_groups import can_add, held_names, is_held, slots_full
 from hexplan.live import i18n
 from hexplan.live import layout as L
+from hexplan.live.engine import Recommender
 from hexplan.live.match import AugmentMatcher
 from hexplan.live.runner import AFTER_PICK_S, GameLog, LiveLoop
 from hexplan.recommend import item_lines, plan
@@ -100,7 +101,39 @@ def test_other_good_items_suit_the_build_and_are_not_held_under_another_id():
     assert other(["1", "2", "7", "9"], "1+2") == []                         # Rite of Ruin is AP: nothing left to say
 
 
-def test_a_finished_quest_keeps_the_two_items_it_used():
+def test_an_item_that_rules_out_every_known_core_still_gets_advice():
+    static = StaticData(items={"1": _it("Stridebreaker"), "2": _it("Titanic Hydra"), "3": _it("Heartsteel"),
+                               "4": _it("Collector")})
+    assert item_lines({"a": _group("3+2", "4")}, static, ["1"]) == ["Next item (other good items): Collector (+3.0)"]
+
+
+def test_items_that_data_dragon_does_not_call_finished_take_a_slot():
+    static = StaticData(items={**ST.items, "3172": _it("Gunmetal Greaves", total=1100, tags=["NonbootsMovement"]),
+                               "3041": _it("Mejai's Soulstealer", AP, 1500)})
+    five = ["2", "4", "5", "6", "7"]
+    assert slots_full(static, five + ["3172"]) and slots_full(static, five + ["3041"])
+    assert not slots_full(static, five + ["3070"])
+
+
+def test_the_item_panel_leaves_out_augment_links_that_need_nothing(tmp_path):
+    am = tmp_path / "processed" / "arammeta" / "16.24"
+    am.mkdir(parents=True)
+    (am / "manifest.json").write_text('{"patch": "16.24"}', encoding="utf-8")
+    (am / "champion_items.csv").write_text("champion_id,kind,items,pick,lift\n22,item,1,0.3,0.02\n", encoding="utf-8")
+    r = Recommender.__new__(Recommender)
+    r.static, r.data_root, r.model, r.am = ST, tmp_path, None, am
+    r.client_locale = r.locale = "en_us"
+    r.forced_locale, r._ctx, r.item_ids = None, {"22": (None, None)}, {}
+    links = lambda items: [ln for ln in r.shop("22", items, ["a"])["panel_plan"] if "augment" in ln]
+    assert len(links([])) == 1 and links(["223001"]) == [] and links(["2", "4", "5", "6", "7", "9"]) == []
+
+
+def test_a_finished_quest_keeps_the_two_items_it_used(tmp_path):
+    ups = StaticData(items=ST.items, augments={
+        "z": {"name": "Upgrade Rabadon's Deathcap", "desc": ""},
+        "w": {"name": "Quest", "desc": "Requirement: Possess Rabadon's Deathcap and Infinity Edge. Reward: x"}})
+    lines = lambda a: [ln for ln in plan("22", a, ups, tmp_path, None, ["228002"]) if "Deathcap" in ln]
+    assert lines("z") == lines("w") == []                                   # not to build, and not "you have" either
     names = held_names(ST, ["228002"])
     assert is_held(ST, "8", names) and not is_held(ST, "3", names)          # Rabadon's Deathcap went into Wooglet's
 
@@ -245,7 +278,8 @@ def test_a_failing_update_of_the_picked_panel_is_tried_once(tmp_path):
     g.loop.rec.after_pick = lambda *a, **kw: calls.append(1) or 1 / 0
     g.items = ["A"]
     g.run(1.5)
-    assert len(calls) == 1
+    assert len(calls) == 1 and g.loop.after_until is None
+    assert not (g.up or {}).get("after_pick")                    # not the advice from before; the item panel may come
 
 
 def test_picked_panel_follows_what_you_buy_and_still_ends_on_time(tmp_path):

@@ -448,9 +448,10 @@ class LiveLoop:
             card = self.rec.after_pick(cid, aid, st.items if st else [], enemies=st.enemy_items if st else None)
         except Exception:
             self._error("after_pick")
-            return
+            card = None
         if not card or not card.get("panel_plan"):
             if self.after_until is not None:             # an update after buying, with nothing left to say
+                self.after_until = None
                 self._hide()
             return
         card["cards_right"] = (self.card or {}).get("cards_right")

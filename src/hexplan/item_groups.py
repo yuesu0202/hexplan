@@ -53,16 +53,18 @@ def _same(static: StaticData, a: str, b: str) -> bool:
     return a == b or _key(_name(static, a)) == _key(_name(static, b)) != ""
 
 
-def held_names(static: StaticData, held) -> set[str]:
+def held_names(static: StaticData, held, spent: bool = True) -> set[str]:
     """The names (see _key) of everything that must not be bought again: the held items, what they turn into or came
-    from (Archangel's Staff and Seraph's Embrace), and what they were built from (Sorcerer's Shoes)."""
+    from (Archangel's Staff and Seraph's Embrace), and what they were built from (Sorcerer's Shoes). spent=False:
+    without the items that a quest took (MADE_OF)."""
     out: set[str] = set()
     todo = [str(h) for h in held]
     while todo:
         iid = todo.pop()
         name = _name(static, iid)
         if name and _key(name) not in out:
-            out |= {_key(n) for n in (name, BOUGHT_AS.get(name), _TURNS_INTO.get(name), *MADE_OF.get(name, ())) if n}
+            gone = MADE_OF.get(name, ()) if spent else ()
+            out |= {_key(n) for n in (name, BOUGHT_AS.get(name), _TURNS_INTO.get(name), *gone) if n}
             todo += (static.items.get(iid) or {}).get("from") or []
     return out
 
@@ -78,10 +80,12 @@ def with_finished(static: StaticData, held: set[str], items: set[str]) -> set[st
 
 
 def slots_full(static: StaticData, held: list[str]) -> bool:
-    """Six finished items or boots: another one fits only after selling. (A component makes room when it is used.)"""
+    """Six finished items or boots: another one fits only after selling. (A component makes room when it is used.)
+    Finished is anything of 1,000 gold or more that builds into nothing: Mejai's Soulstealer and Gunmetal Greaves,
+    which Data Dragon does not tag as boots, take a slot too."""
     def stays(iid: str) -> bool:
         it = {"into": [], "total": 0, "tags": [], **(static.items.get(iid) or {})}
-        return "Boots" in it["tags"] or it.get("name") in _TURNS_INTO or is_core_item(it)
+        return "Boots" in it["tags"] or it.get("name") in _TURNS_INTO or not it["into"] and it["total"] >= 1000
 
     return sum(stays(i) for i in held) >= SLOTS
 

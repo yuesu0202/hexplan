@@ -223,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("champion", help='name or id, e.g. "Ahri"')
     rc.add_argument("--offered", nargs="+", required=True, help="augment names or ids (quote names with spaces)")
     rc.add_argument("--round", type=int, choices=[1, 2, 3, 4], help="pick round (1-4); compares within that round")
-    rc.add_argument("--items", nargs="+", default=[], help="items you hold or plan (names or ids)")
+    rc.add_argument("--items", nargs="+", default=[], help="items you hold (names or ids)")
     rc.add_argument("--held", nargs="+", default=[], help="augments you already hold (names or ids)")
     rc.add_argument("--enemies", nargs="+", default=[], help="the enemy champions, for armor vs magic resist and "
                     "items against tanks or healing")
