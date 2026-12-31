@@ -166,8 +166,10 @@ def test_names_in_a_chinese_client_and_names_without_letters():
                              "1300": {"name": "Eruption"}},
                    augment_names={"zh_cn": {"1100": "尤里卡", "1200": "侵蚀", "1300": "爆发"},
                                   "zh_my": {"1100": "尤里卡", "1200": "腐蚀", "1300": "侵蚀"}},
-                   items={"1038": item("B. F. Sword"), "772139": item("")},
-                   item_names={"zh_cn": {"1038": "暴风大剑", "772139": ""}})
+                   items={"1038": item("B. F. Sword"), "772139": item(""), "3134": item("Serrated Dirk"),
+                          "2020": item("The Brutalizer"), "221038": item("B. F. Sword")},
+                   item_names={"zh_cn": {"1038": "暴风之剑", "221038": "暴风之剑", "772139": "", "2020": "残暴之力"},
+                               "zh_my": {"3134": "残暴之力"}})
     every = {"5", "1100", "1200", "1300"}
     assert resolve_augment(s, "尤里卡", every) == resolve_augment(s, "eureka", every) == "1100"
     assert resolve_augment(s, "海克斯", every) is None          # not "???", whose name has no letters
@@ -175,8 +177,11 @@ def test_names_in_a_chinese_client_and_names_without_letters():
     assert resolve_augment(s, "!!", every) is None and resolve_augment(s, "", every) is None
     assert resolve_augment(s, "侵蚀", every) is None            # a different augment in each client: don't guess
     assert resolve_augment(s, "侵蚀", {"1300"}) == "1300"
-    assert resolve_item(s, "暴风大剑") == resolve_item(s, "bf sword") == "1038"
+    assert resolve_item(s, "暴风之剑") == resolve_item(s, "bf sword") == "1038"
     assert resolve_item(s, "无尽之刃") is None and resolve_item(s, "") is None
+    assert resolve_item(s, "残暴之力") is None                  # two items; a mode's copy of one item is no problem
+    s.augment_names["zh_cn"].update({"1200": "罪恶快感", "1300": "罪恶快感！"})
+    assert resolve_augment(s, "罪恶快感", every) == "1200" and resolve_augment(s, "罪恶快感！", every) == "1300"
     assert [find_champion(s, q) for q in ("MonkeyKing", "悟空", "齐天大圣", "wukong")] == ["62"] * 4
     assert find_champion(s, "nunu") == "20" and find_champion(s, "Dr Mundo") == "36"
     assert find_champion(s, "???") is None and find_champion(s, "阿狸") is None
