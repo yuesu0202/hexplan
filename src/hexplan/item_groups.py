@@ -85,7 +85,8 @@ def slots_full(static: StaticData, held: list[str]) -> bool:
     which Data Dragon does not tag as boots, take a slot too."""
     def stays(iid: str) -> bool:
         it = {"into": [], "total": 0, "tags": [], **(static.items.get(iid) or {})}
-        return "Boots" in it["tags"] or it.get("name") in _TURNS_INTO or not it["into"] and it["total"] >= 1000
+        return "Boots" in it["tags"] or it.get("name") in _TURNS_INTO or \
+            not it["into"] and it["total"] >= 1000 and "Consumable" not in it["tags"]
 
     return sum(stays(i) for i in held) >= SLOTS
 

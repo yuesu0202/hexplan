@@ -113,9 +113,11 @@ def test_items_that_data_dragon_does_not_call_finished_take_a_slot():
     five = ["2", "4", "5", "6", "7"]
     assert slots_full(static, five + ["3172"]) and slots_full(static, five + ["3041"])
     assert not slots_full(static, five + ["3070"])
+    static.items["2161"] = _it("Bandle Juice", {}, 1000, ["Consumable"])
+    assert not slots_full(static, five + ["2161"])
 
 
-def test_the_item_panel_leaves_out_augment_links_that_need_nothing(tmp_path):
+def test_the_item_panel_shows_only_what_you_still_need(tmp_path):
     am = tmp_path / "processed" / "arammeta" / "16.24"
     am.mkdir(parents=True)
     (am / "manifest.json").write_text('{"patch": "16.24"}', encoding="utf-8")
@@ -124,6 +126,9 @@ def test_the_item_panel_leaves_out_augment_links_that_need_nothing(tmp_path):
     r.static, r.data_root, r.model, r.am = ST, tmp_path, None, am
     r.client_locale = r.locale = "en_us"
     r.forced_locale, r._ctx, r.item_ids = None, {"22": (None, None)}, {}
+    r.item_ids = {"Infinity Edge": "1", "Bloodthirster": "4"}
+    out = r._panel_plan(["- Next item (Crit, you have Infinity Edge): Bloodthirster"], ["223001"])
+    assert "Infinity Edge" in out["panel_plan"][0] and out["panel_icons"] == [["4"]]       # pictures: only what to buy
     links = lambda items: [ln for ln in r.shop("22", items, ["a"])["panel_plan"] if "augment" in ln]
     assert len(links([])) == 1 and links(["223001"]) == [] and links(["2", "4", "5", "6", "7", "9"]) == []
 
