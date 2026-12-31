@@ -147,7 +147,8 @@ Client Data lists every player's champion and items, so these rules adjust the a
 - Defense: each enemy's damage type comes from its items. Once it holds two finished items, those decide; before
   that, its usual items in the data count twice and its ability text ("physical/magic damage") counts once.
   Tanks count half. If 70% of the team's damage is physical, the plan says armor, not magic resist, and drops
-  magic-resist-only items from the next-item options (and the reverse for magic damage). Suggestions: for a
+  magic-resist-only items from the next-item options (and the reverse for magic damage). The build's core stays: if the
+  build shown has such an item, the line says to prefer armor for the other items instead. Suggestions: for a
   damage dealer, items with the resist plus its damage stat (Death's Dance, Zhonya's), and the matching boots;
   for a tank, its own resist items.
 - Tanks (main class Tank, or mostly health or resist items): against two or more, a damage dealer gets items

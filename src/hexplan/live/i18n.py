@@ -126,7 +126,9 @@ PLAN = {
     "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
     "weaker": {HANS: "热门但胜率较低（{g}）：{core}，不建议", HANT: "熱門但勝率較低（{g}）：{core}，不建議"},
     "phys": {HANS: "对面多为物理伤害（{n}）：出护甲，不出魔抗", HANT: "對面多為物理傷害（{n}）：出護甲，不出魔抗"},
+    "phys_soft": {HANS: "对面多为物理伤害（{n}）：其他装备优先出护甲", HANT: "對面多為物理傷害（{n}）：其他裝備優先出護甲"},
     "magic": {HANS: "对面多为魔法伤害（{n}）：出魔抗，不出护甲", HANT: "對面多為魔法傷害（{n}）：出魔抗，不出護甲"},
+    "magic_soft": {HANS: "对面多为魔法伤害（{n}）：其他装备优先出魔抗", HANT: "對面多為魔法傷害（{n}）：其他裝備優先出魔抗"},
     "tanks": {HANS: "对面坦克多（{who}）：{items}（穿透/按生命值伤害）",
               HANT: "對面坦克多（{who}）：{items}（穿透/依生命值傷害）"},
     "healing": {HANS: "对面治疗多（{who}）：{item}（重伤）", HANT: "對面治療多（{who}）：{item}（重傷）"},
@@ -221,10 +223,10 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     P = lambda key, **kw: PLAN[key][lg].format(**kw)
     ors = lambda s: s.replace(" or ", PLAN["or"][lg])
     who = lambda s: PLAN["list"][lg].join(champ_name(c) for c in s.split(", "))
-    m = re.fullmatch(r"Enemy damage mostly (physical|magic) \(([^)]*)\): [^(]*(?: \((.+)\))?", line)
+    m = re.fullmatch(r"Enemy damage mostly (physical|magic) \(([^)]*)\): (prefer )?[^(]*(?: \((.+)\))?", line)
     if m:
-        n = m[2].replace(" of ", "/")
-        return P("phys" if m[1] == "physical" else "magic", n=n) + (f"（{ors(m[3])}）" if m[3] else "")
+        key = ("phys" if m[1] == "physical" else "magic") + ("_soft" if m[3] else "")
+        return P(key, n=m[2].replace(" of ", "/")) + (f"（{ors(m[4])}）" if m[4] else "")
     m = re.fullmatch(r"Enemy tanks \((.+?)\): (.+) \(penetration / damage from their health\)", line)
     if m:
         return P("tanks", who=who(m[1]), items=ors(m[2]))

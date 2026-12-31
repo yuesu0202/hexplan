@@ -201,6 +201,13 @@ def avoid_items(static: StaticData, m: Matchup) -> set[str]:
     return out
 
 
+def soften(lines: list[str]) -> list[str]:
+    """For a shown build that holds an item of the resist the damage line advises against: the build stays (it wins
+    most on average), and the line is about the other items."""
+    return [re.sub(r"(armor|magic resist), not (?:armor|magic resist)", r"prefer \1 for other items", ln, count=1)
+            if ln.startswith("Enemy damage ") else ln for ln in lines]
+
+
 def lines(static: StaticData, cid: str, m: Matchup, usual: dict[str, float], owned: list[str] | None = None,
           build: dict[str, float] | None = None, seen: set[str] | None = None) -> list[str]:
     """Matchup lines for the plan (English; the panel translates them). usual: the champion's usual items

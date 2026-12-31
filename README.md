@@ -66,7 +66,8 @@ Ashe · Items
 ```
 
 The enemy lines are rules worked out from the enemies' champions and the items they hold:
-- armor or magic resist, depending on the enemy team's damage;
+- armor or magic resist, depending on the enemy team's damage (when the build shown already has an item of the other
+  kind, the build stays and the line is about your other items);
 - penetration or damage based on health against tanks;
 - Grievous Wounds against healing.
 
