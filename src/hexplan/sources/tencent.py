@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -24,6 +25,7 @@ SKILL_FIELDS = ["champion_id", "max_order", "games", "win"]
 SEQUENCE_FIELDS = ["champion_id", "max_order", "rank", "sequence", "games", "win"]
 CORE_FIELDS = ["champion_id", "rank", "items", "win", "pick"]
 ITEM_FIELDS = ["champion_id", "kind", "items", "win", "pick"]
+GIVE_UP = 3          # champions failing in a row (two tries each): Tencent is down, skip the rest
 AUGMENT_FIELDS = ["champion_id", "augment_id", "rarity", "rank", "tier", "overall_rank", "overall_tier", "pick"]
 
 
@@ -118,14 +120,18 @@ def parse_champion(cid: str, raw: dict) -> dict[str, list[dict]]:
 
 def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: float = 0.4,
               sleep=time.sleep) -> tuple[dict[str, dict], list[str]]:
-    """Download one file per champion (polite: one request at a time, with a pause). Returns raw data and failures."""
+    """Download one file per champion (polite: one request at a time, with a pause). Returns raw data and failures.
+    After GIVE_UP failures in a row only files already saved are read."""
     session = session or requests.Session()
     raw_dir.mkdir(parents=True, exist_ok=True)
-    got, failed = {}, []
+    got, failed, in_a_row = {}, [], 0
     for cid in champion_ids:
         path = raw_dir / f"{cid}.json"
         if path.is_file():
             got[cid] = read_json(path)
+            continue
+        if in_a_row >= GIVE_UP:
+            failed.append(cid)
             continue
         for attempt in range(2):
             try:
@@ -135,13 +141,47 @@ def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: flo
                 field_values(data)  # validates
                 path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 got[cid] = data
+                in_a_row = 0
                 break
             except (requests.RequestException, ValueError):
                 if attempt:
                     failed.append(cid)
+                    in_a_row += 1
                 sleep(2.0)
         sleep(delay_s)
     return got, failed
+
+
+def _last_saved(raw_root: Path, cid: str) -> dict | None:
+    """The newest file saved for this champion on an earlier day."""
+    for path in sorted(raw_root.glob(f"*/{cid}.json"), key=lambda p: p.parent.name, reverse=True):
+        try:
+            data = read_json(path)
+            field_values(data)
+            return data
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def update(champion_ids: list[str], data: Path, only: list[str] | None = None, **kw) -> dict | None:
+    """Fetch all champions (or `only` these) and rebuild the tables. Champions that can't be fetched keep their last
+    saved data, and tables with fewer champions never replace the current ones. Returns the manifest in use, None if
+    there is no data at all."""
+    from ..show import latest_dir
+
+    raw_root, out_root = data / "sources" / "tencent", data / "processed" / "tencent"
+    today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+    raw, failed = fetch_all(only or champion_ids, raw_root / today_cn, **kw)
+    for cid in champion_ids:
+        if cid not in raw and (old := _last_saved(raw_root, cid)):
+            raw[cid] = old
+    current = latest_dir(out_root)
+    if current:
+        man = read_json(current / "manifest.json")
+        if len(raw) < man["champions"]:
+            return man
+    return build_tables(raw, out_root, failed) if raw else None
 
 
 def build_tables(raw: dict[str, dict], out_root: Path, failed: list[str] | None = None) -> dict:
@@ -151,12 +191,13 @@ def build_tables(raw: dict[str, dict], out_root: Path, failed: list[str] | None 
     for cid, data in raw.items():
         try:
             parsed = parse_champion(cid, data)
-            dates.add(str(field_values(data).get("dtstatdate", "")))
+            dates.add(str(field_values(data).get("dtstatdate") or ""))
         except ValueError:
             bad.append(cid)
             continue
         for k, rows in parsed.items():
             tables[k] += rows
+    dates.discard("")
     date = max(dates) if dates else "unknown"
     out = out_root / date
     manifest = {

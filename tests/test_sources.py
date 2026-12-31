@@ -1,8 +1,10 @@
 """Loaders for public Mayhem statistics. Inputs are small synthetic copies of each source's format."""
 
 import json
+import shutil
 
-from hexplan.show import find_champion, render
+from hexplan import pipeline
+from hexplan.show import find_champion, latest_dir, render
 from hexplan.sources import read_csv, read_json
 from hexplan.sources import arammeta, tencent
 
@@ -134,3 +136,84 @@ def test_show_renders_both_sources(tmp_path, static):
     assert "R1 57.5%" in text and "R3 -" in text
     assert "max Q>E>W:" in text and "over 3720 games   most common: QWEQQR" in text
     assert "AP burst: unknown item 6655 + Shadowflame" in text
+
+
+class Down(FakeSession):
+    """Tencent answers for the champions in `up` only."""
+
+    def __init__(self, up=(), date="20261227"):
+        super().__init__()
+        self.up, self.date = up, date
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        self.calls.append(params["championid"])
+        if params["championid"] not in self.up:
+            return FakeResp({}, 500)
+        raw = json.loads(json.dumps(tencent_raw()).replace("20261227", self.date))
+        return FakeResp(raw)
+
+
+def _orders(data):
+    return {r["champion_id"] for r in read_csv(latest_dir(data / "processed" / "tencent") / "skill_orders.csv")}
+
+
+def test_tencent_down_keeps_the_last_good_data(tmp_path):
+    quiet = {"sleep": lambda _: None}
+    ids = ["1", "2", "3", "4", "5", "6"]
+    assert tencent.update(ids, tmp_path, session=Down(), **quiet) is None      # nothing yet: no empty tables
+    assert latest_dir(tmp_path / "processed" / "tencent") is None
+
+    tencent.update(ids, tmp_path, session=Down(up=ids), **quiet)
+    today = next((tmp_path / "sources" / "tencent").iterdir())
+    today.rename(today.with_name("20200101"))                                  # that was an earlier day
+    s = Down()
+    man = tencent.update(ids, tmp_path, session=s, **quiet)
+    assert _orders(tmp_path) == set(ids) and man["failed"] == ids
+    assert s.calls == ["1", "1", "2", "2", "3", "3"]                           # then it gives up
+
+    man = tencent.update(ids, tmp_path, session=Down(up=["1", "2"], date="20261230"), **quiet)
+    assert man["stat_date"] == "20261230" and _orders(tmp_path) == set(ids)    # 3-6 keep their older data
+
+    shutil.rmtree(tmp_path / "sources")                                        # saved files gone: tables stay
+    tencent.update(ids, tmp_path, session=Down(up=["1"], date="20261231"), **quiet)
+    assert _orders(tmp_path) == set(ids)
+
+
+def test_an_unknown_folder_never_wins(tmp_path):
+    for name in ("20261227", "unknown"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "manifest.json").write_text("{}", encoding="utf-8")
+    assert latest_dir(tmp_path).name == "20261227"
+
+
+def _fake_sources(monkeypatch, tmp_path, static, tencent_session, arammayhem_up=False):
+    """refresh() with every download replaced: arammeta over "HTTPS", no Git."""
+    from hexplan.sources import arammayhem, arammeta_http
+
+    def combos(cache_root):
+        if not arammayhem_up:
+            raise OSError("arammayhem.com is down")
+        out = cache_root / "website_1"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "combos.json").write_text('{"rows": []}', encoding="utf-8")
+        return out
+
+    fetch_all = tencent.fetch_all
+    monkeypatch.setattr("hexplan.static.download_static", lambda out_dir: static)
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr(arammeta_http, "fetch", lambda api: api.exists() or write_arammeta(api) or "c" * 40)
+    monkeypatch.setattr(arammeta_http, "previous_patch_commit", lambda patch: None)
+    monkeypatch.setattr(arammayhem, "fetch", combos)
+    monkeypatch.setattr(tencent, "fetch_all", lambda ids, raw_dir: fetch_all(ids, raw_dir, session=tencent_session,
+                                                                             sleep=lambda _: None))
+    monkeypatch.setattr(pipeline, "analyze", lambda *a, **k: {})
+
+
+def test_refresh_goes_on_when_arammayhem_is_down(tmp_path, monkeypatch, static):
+    ids = sorted(static.champions, key=int)
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=ids))
+    lines = []
+    res = pipeline.refresh(tmp_path, log=lines.append)
+    assert _orders(tmp_path) == set(ids)
+    assert res["log_entry"]["arammayhem_release"] is None
+    assert any("arammayhem.com is down" in x for x in lines)

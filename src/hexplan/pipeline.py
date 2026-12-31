@@ -94,10 +94,26 @@ def fetch_arammayhem(data: Path, static) -> dict:
     return arammayhem.build_tables(raw, data / "processed" / "arammayhem", static, prefer)
 
 
+def _try_arammayhem(data: Path, static, log) -> dict | None:
+    """The curated combos are an extra: without them (or with the last ones) everything else still works."""
+    try:
+        man = fetch_arammayhem(data, static)
+    except Exception as e:
+        log(f"arammayhem: failed ({e.__class__.__name__}: {e}); continuing without new combos")
+        return None
+    log(f"arammayhem: {man['rows']['combos']} curated combos ({man['release']})")
+    return man
+
+
+def _tencent_line(man: dict | None) -> str:
+    if not man:
+        return "tencent: no answer; no skill orders until it can be reached"
+    return (f"tencent: stats date {man['stat_date']}, {man['champions']} champions"
+            + (f", {len(man['failed'])} not updated" if man["failed"] else ""))
+
+
 def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, tencent: bool = True,
             log=print) -> dict:
-    from datetime import timedelta
-
     from .sources import tencent as tc
     from .static import download_static
 
@@ -125,14 +141,11 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
         commit = arammeta_http.fetch(api_dir)
     man = arammeta.build_tables(api_dir, data / "processed" / "arammeta", commit)
     log(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}")
-    am_man = fetch_arammayhem(data, static)
-    log(f"arammayhem: {am_man['rows']['combos']} curated combos ({am_man['release']})")
+    am_man = _try_arammayhem(data, static, log)
     tc_man = None
     if tencent:
-        today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
-        raw, failed = tc.fetch_all(sorted(static.champions, key=int), data / "sources" / "tencent" / today_cn)
-        tc_man = tc.build_tables(raw, data / "processed" / "tencent", failed)
-        log(f"tencent: stats date {tc_man['stat_date']}, {tc_man['champions']} champions")
+        tc_man = tc.update(sorted(static.champions, key=int), data)
+        log(_tencent_line(tc_man))
     old_api = None
     if use_git:
         try:
@@ -152,7 +165,7 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
     entry = {"started": started, "patch": man["patch"], "commit": commit, "games": man["games"],
              "new_patch": bool(before is None or before.name != man["patch"]),
              "previous": {"patch": prev[1], "commit": prev[0]} if prev else None,
-             "static_version": static.version, "arammayhem_release": am_man["release"],
+             "static_version": static.version, "arammayhem_release": am_man["release"] if am_man else None,
              "tencent_date": tc_man["stat_date"] if tc_man else None,
              "k_round": json.loads((data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION)
                                    .read_text(encoding="utf-8")).get("k_round")
