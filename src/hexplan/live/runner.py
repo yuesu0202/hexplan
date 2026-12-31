@@ -233,6 +233,8 @@ class LiveLoop:
         new_game = self.session.on_feed(st.game_time)
         if new_game or not self.started:
             self.started, self.ended, self.shown = True, False, None
+            if new_game:
+                self.stop_mouse()
             self.rec.locale_from_champion(st.champion_id, st.champion_name)
             sample = self.log.sample(raw).name if self.save_frames else None
             self.log.event("game_start", champion_id=st.champion_id, game_mode=st.game_mode,
@@ -249,6 +251,7 @@ class LiveLoop:
             self.rec.prepare(st.champion_id)
         if st.result and not self.ended:
             self.ended = True
+            self.stop_mouse()
             self.log.event("game_end", champion_id=st.champion_id, result=st.result, game_time=round(st.game_time),
                            items=st.items, level=st.level, held=list(self.session.held),
                            unknown_picks=self.session.unknown_picks)
@@ -306,6 +309,15 @@ class LiveLoop:
                 self.session.on_click(idx)
                 self._hide()             # picked (or rerolled: the overlay comes back when the card changes)
 
+    def stop_mouse(self) -> None:
+        """The game ended, a new one started or the helper is stopped: no more clicks, and forget those so far (the
+        card may change unseen, so what was picked is unknown)."""
+        if self.mouse is not None:
+            self.mouse.active.clear()
+            self.mouse.take()
+            if self.session.current:
+                self.session.current.clicked = None
+
     def relocalize(self) -> None:
         """The language setting changed: the panel that is up is drawn again in the new language on the next
         tick (the offer panel, or the item panel)."""
@@ -334,7 +346,7 @@ class LiveLoop:
             self.log.event("reopened", round=offer.round, offered=list(offer.ids),
                            game_time=round(st.game_time) if st else None)
             self.echo("Same cards again: the offer was hidden, not picked.")
-        if self.mouse is not None:
+        if self.mouse is not None and not (st and st.result):
             self.mouse.active.set()
         if not changed and self.shown == offer.ids:
             if self.hidden and self.card and now - self.hidden_at > RESHOW_S:
@@ -484,7 +496,7 @@ class LiveLoop:
             self._error("feed")
         win = self.window_fn()
         if not win or not self.foreground_fn(win):
-            self._hide()
+            self._hide()                 # clicks made in the game just before wait in the queue until it is back
             return 1.0 if not win else TICK_S
         ids, reads, count = self._read(win)
         self._clicks(win)
@@ -588,6 +600,7 @@ def run_loop(loop: LiveLoop, stop: threading.Event, paused=lambda: False) -> Non
     no screen reading and no panels."""
     while not stop.is_set():
         if paused():
+            loop.stop_mouse()        # here too: a tick that was running when Stop was pressed may have turned it on
             stop.wait(0.5)
             continue
         try:

@@ -126,7 +126,8 @@ def test_paused_loop_does_not_tick():
     from hexplan.live.runner import run_loop
 
     ticks, stop = [], threading.Event()
-    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "on_error": None})()
+    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "stop_mouse": lambda self: None,
+                         "on_error": None})()
     t = threading.Thread(target=run_loop, args=(loop, stop), kwargs={"paused": lambda: True})
     t.start()
     stop.wait(0.3)
