@@ -25,6 +25,8 @@ The first version as a Windows app: hexplan.exe, with no Python, uv or Git neede
   - armor vs magic resist;
   - penetration or health-based damage against tanks;
   - Grievous Wounds against healing.
+- **Item pictures** under each item line in the panels, in the same order as the names, so items can be found
+  in the shop by sight (NA's Chinese client uses Malaysian Chinese names). Downloaded once per patch, 1-2 MB.
 - **Item builds ranked by win rate**, not by how often they're played, and the popular build named when it wins
   clearly less (Ashe's AP build).
 - **Augment cards**:

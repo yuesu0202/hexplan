@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from .. import recommend as R
-from . import i18n
+from . import i18n, icons
 from ..model import Model, score_offers
 from ..show import latest_dir
 from ..sources import read_json
@@ -51,6 +51,8 @@ class Recommender:
         self.patch = self.manifest.get("patch", "?")
         self._ctx: dict[str, tuple] = {}
         self.combos = self._load_combos()
+        self.item_ids = icons.items_by_name(self.static)      # English item name -> id, for the item pictures
+        self.icon_dir = icons.icon_dir(data_root, self.static.version)
 
     def _load_combos(self) -> list[dict]:
         from ..sources.arammayhem import load_combos
@@ -170,11 +172,15 @@ class Recommender:
                                  enemies=enemies)
                 if not ln.startswith("- Not in public data")]
 
-    def _panel_line(self, line: str) -> str:
-        return self.localize(i18n.plan_line(line, self.lang, self.augment_by_english, self.champion_by_english))
-
-    def _panel_plan(self, lines: list[str], **kw) -> list[str]:
-        return [self._panel_line(ln) for ln in i18n.short_plan(lines, **kw)]
+    def _panel_plan(self, lines: list[str], **kw) -> dict:
+        """The panel's plan lines in its language, and for each line the items it names (for their pictures). The
+        items are found while the names are still English, so the match does not depend on the translation."""
+        text, pics = [], []
+        for ln in i18n.short_plan(lines, **kw):
+            ln = i18n.plan_line(ln, self.lang, self.augment_by_english, self.champion_by_english)
+            pics.append(icons.find_items(ln, getattr(self, "item_ids", {})))
+            text.append(self.localize(ln))
+        return {"panel_plan": text, "panel_icons": pics, "icon_dir": str(getattr(self, "icon_dir", ""))}
 
     def _credit(self, cid: str) -> tuple[str, str]:
         m = re.search(r"https?://\S+?(?=\)|$)", credit(self.static, cid))
@@ -189,7 +195,7 @@ class Recommender:
         feats, _ = self._ctx[cid]
         lines = self._plan_lines(cid, aid, items, feats, enemies)
         return {"after_pick": True, "lang": self.lang, "champion": self.champion_display(cid),
-                "picked": self.display_name(aid), "panel_plan": self._panel_plan(lines, matchup=True, limit=6)}
+                "picked": self.display_name(aid), **self._panel_plan(lines, matchup=True, limit=6)}
 
     def shop(self, cid: str | None, items: list[str] | None = None, held: list[str] | None = None,
              enemies=None) -> dict | None:
@@ -220,7 +226,7 @@ class Recommender:
         text, url = self._credit(cid)
         return {"shop": True, "lang": self.lang, "champion": self.champion_display(cid),
                 "plan": [self.localize(ln) for ln in lines],
-                "panel_plan": self._panel_plan(lines, matchup=True, skills=False, limit=6),
+                **self._panel_plan(lines, matchup=True, skills=False, limit=6),
                 "credit_text": text, "credit_url": url}
 
     def recommend(self, cid: str | None, offered: list[str | None], rnd: int | None,
@@ -275,7 +281,7 @@ class Recommender:
         if out["pick"]:
             lines = self._plan_lines(cid, out["pick"], items, feats, enemies)
             out["plan"] = [self.localize(ln) for ln in lines]
-            out["panel_plan"] = self._panel_plan(lines)
+            out.update(self._panel_plan(lines))
         out["credit_text"], out["credit_url"] = self._credit(cid)
         return out
 

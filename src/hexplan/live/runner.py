@@ -560,6 +560,9 @@ def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, s
     from .ocr import Reader
 
     rec = Recommender(data_root)
+    from . import icons
+
+    threading.Thread(target=icons.prefetch, args=(data_root, rec.static), name="hexplan-icons", daemon=True).start()
     matcher = AugmentMatcher(rec.mayhem_names())
     reader = Reader()
     live_dir = data_root / "live"

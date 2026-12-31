@@ -14,8 +14,10 @@ def selftest(out: str) -> int:
 
         import numpy as np
         import pystray  # noqa: F401
+        from PIL import ImageTk  # noqa: F401  (item pictures in the panels)
 
         from hexplan import __version__
+        from hexplan.live import icons  # noqa: F401
         from hexplan.live.app import App  # noqa: F401
         from hexplan.live.icon import image
         from hexplan.live.ocr import Reader

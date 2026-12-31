@@ -12,6 +12,7 @@ import queue
 import re
 import sys
 import webbrowser
+from pathlib import Path
 
 from . import i18n
 from .i18n import short_plan  # noqa: F401  (also used by tests)
@@ -24,6 +25,7 @@ VERDICT_COLOR = {"best": "#4ade80", "ok": FG, "reroll": DIM, "nodata": DIM, "unr
 TIER_COLOR = {"strong": "#bbf7d0", "good": FG, "average": FG, "weak": DIM, "no data": DIM, "not read": DIM}
 WIDTH_H = 0.30          # window width as a share of the game window height
 MIN_WIDTH = 240
+ICON_W = 0.085       # item picture size as a share of the panel width (about 28 px at 1080p)
 GWL_EXSTYLE = -20
 WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
@@ -86,6 +88,7 @@ class Overlay:
         self._moved: tuple[int, int] | None = None
         self._stopping = False
         self._size, self._shown_at = (300, 200), (0, 0)
+        self._photos: dict[tuple[str, int], object] = {}     # item pictures, kept so Tk does not drop them
         for w in (self.root, self.frame):
             w.bind("<ButtonPress-1>", self._start_drag)
             w.bind("<B1-Motion>", self._do_drag)
@@ -178,9 +181,7 @@ class Overlay:
         lbl = self.tk.Label(parent or self.frame, text=text, fg=fg, bg=BG, anchor="w", justify="left",
                             font=("Segoe UI", size, "bold" if bold else "normal"), wraplength=wrap)
         lbl.pack(fill="x", anchor="w")
-        lbl.bind("<ButtonPress-1>", self._start_drag)
-        lbl.bind("<B1-Motion>", self._do_drag)
-        lbl.bind("<Button-3>", lambda e: self._hide())
+        self._draggable(lbl)
         return lbl
 
     def _show(self, card: dict, win) -> None:
@@ -193,16 +194,14 @@ class Overlay:
             self._label(card["champion"], fg=DIM, size=9)
             self._label(i18n.t("picked", lg, name=card["picked"]), fg=VERDICT_COLOR["best"], bold=True, size=12,
                         wrap=wrap)
-            for line in card.get("panel_plan", []):
-                self._label("· " + line, size=9, wrap=wrap)
+            self._plan(card, card.get("panel_plan", []), wrap, width)
             self._label(i18n.t("foot", lg), fg=DIM, size=8, wrap=wrap)
             self._finish(x, win, width)
             return
         if card.get("shop"):                          # while you can buy: items for what you hold and the enemies
             self._label(f"{card['champion']} · {i18n.t('shop', lg)}", fg=VERDICT_COLOR["best"], bold=True, size=11,
                         wrap=wrap)
-            for line in card.get("panel_plan", []):
-                self._label("· " + line, size=9, wrap=wrap)
+            self._plan(card, card.get("panel_plan", []), wrap, width)
             self._credit(card)
             self._label(i18n.t("shop_foot", lg), fg=DIM, size=8, wrap=wrap)
             self._finish(x, win, width)
@@ -234,12 +233,54 @@ class Overlay:
                 self._label("    → " + c["item_note"], fg=DIM, size=8, wrap=wrap)
         if card.get("reason"):
             self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
-        for line in card.get("panel_plan") or short_plan(card.get("plan", [])):
-            self._label("·\u00a0" + line, size=9, wrap=wrap)   # no-break: Tk wraps only at spaces
+        self._plan(card, card.get("panel_plan") or short_plan(card.get("plan", [])), wrap, width)
         self._credit(card)
         foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
         self._label(foot, fg=DIM, size=8, wrap=wrap)
         self._finish(x, win, width)
+
+    def _plan(self, card: dict, lines: list[str], wrap: int, width: int) -> None:
+        """The plan lines, each followed by the pictures of the items it names."""
+        pics = card.get("panel_icons") or []
+        folder = card.get("icon_dir")
+        size = max(22, min(40, int(ICON_W * width)))
+        for i, line in enumerate(lines):
+            self._label("·\u00a0" + line, size=9, wrap=wrap)   # no-break: Tk wraps only at spaces
+            if folder and i < len(pics) and pics[i]:
+                self._icons(pics[i], Path(folder), size, wrap)
+
+    def _icons(self, ids: list[str], folder: Path, size: int, wrap: int) -> None:
+        photos = [ph for ph in (self._photo(folder / f"{iid}.png", size) for iid in ids) if ph]
+        if not photos:
+            return
+        per_row = max(1, (wrap - 12) // (size + 4))
+        row = None
+        for n, ph in enumerate(photos):
+            if n % per_row == 0:
+                row = self.tk.Frame(self.frame, bg=BG)
+                row.pack(anchor="w", padx=(12, 0), pady=(1, 3))
+                self._draggable(row)
+            pic = self.tk.Label(row, image=ph, bg=BG, bd=0)
+            pic.pack(side="left", padx=(0, 4))
+            self._draggable(pic)
+
+    def _photo(self, path: Path, size: int):
+        key = (str(path), size)
+        if key not in self._photos:
+            try:
+                from PIL import Image, ImageTk
+
+                with Image.open(path) as im:
+                    self._photos[key] = ImageTk.PhotoImage(im.convert("RGBA").resize((size, size), Image.LANCZOS),
+                                                           master=self.root)
+            except Exception:           # not downloaded (yet), or unreadable: text only
+                return None
+        return self._photos[key]
+
+    def _draggable(self, w) -> None:
+        w.bind("<ButtonPress-1>", self._start_drag)
+        w.bind("<B1-Motion>", self._do_drag)
+        w.bind("<Button-3>", lambda e: self._hide())
 
     def _credit(self, card: dict) -> None:
         if card.get("credit_url"):

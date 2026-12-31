@@ -66,6 +66,10 @@ The enemy lines are rules worked out from the enemies' champions and the items t
 
 They aren't measured win rates, because no public data has item win rates by enemy team.
 
+Each item line also shows the **items' pictures** in the same order, so you can find them in the shop by sight
+(the Chinese client on NA uses Malaysian Chinese names, which may not be the ones you know). The pictures are
+downloaded once per patch, about 1-2 MB.
+
 **The app.** The hexplan window shows the status (running, in game with which champion, or stopped) with a
 **Stop / Start** button, and three tabs:
 - **Activity**: what the helper does (cards read, picks, item advice), like a console;
