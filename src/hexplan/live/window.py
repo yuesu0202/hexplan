@@ -211,7 +211,8 @@ class MainWindow:
                 from ..pipeline import refresh
 
                 try:
-                    refresh(app.data_root, out=app.data_root / "FINDINGS.md", tencent=True)
+                    refresh(app.data_root, out=app.data_root / "FINDINGS.md", tencent=True,
+                            log=app.echo)
                     msg = self.tr("refreshed")
                 except Exception as e:
                     msg = f"{e.__class__.__name__}: {e}"

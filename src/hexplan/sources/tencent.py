@@ -8,13 +8,14 @@ license for this data, so it is used here for research only and not republished.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
 
-from . import read_json, write_csv, write_json
+from . import read_csv, read_json, write_csv, write_json
 
 URL = "https://mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank"
 REFERER = "https://101.qq.com/"
@@ -127,8 +128,8 @@ def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: flo
     got, failed, in_a_row = {}, [], 0
     for cid in champion_ids:
         path = raw_dir / f"{cid}.json"
-        if path.is_file():
-            got[cid] = read_json(path)
+        if saved := _saved(path, cid):
+            got[cid] = saved
             continue
         if in_a_row >= GIVE_UP:
             failed.append(cid)
@@ -138,10 +139,13 @@ def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: flo
                 resp = session.get(URL, params={"championid": cid}, headers={"Referer": REFERER}, timeout=20)
                 resp.raise_for_status()
                 data = resp.json()
-                field_values(data)  # validates
+                field_values(data)               # raises for an error code
+                in_a_row = 0
+                if not _usable(cid, data):       # it answered, but has nothing for this champion
+                    failed.append(cid)
+                    break
                 path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 got[cid] = data
-                in_a_row = 0
                 break
             except (requests.RequestException, ValueError):
                 if attempt:
@@ -152,35 +156,66 @@ def fetch_all(champion_ids: list[str], raw_dir: Path, session=None, delay_s: flo
     return got, failed
 
 
+def _usable(cid: str, raw: dict) -> bool:
+    try:
+        return bool(field_values(raw).get("dtstatdate") and parse_champion(cid, raw)["skill_orders"])
+    except (ValueError, AttributeError):
+        return False
+
+
+def _saved(path: Path, cid: str) -> dict | None:
+    """A file saved earlier, unless it is missing, cut off or has no data."""
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return None
+    return data if _usable(cid, data) else None
+
+
 def _last_saved(raw_root: Path, cid: str) -> dict | None:
-    """The newest file saved for this champion on an earlier day."""
-    for path in sorted(raw_root.glob(f"*/{cid}.json"), key=lambda p: p.parent.name, reverse=True):
-        try:
-            data = read_json(path)
-            field_values(data)
-            return data
-        except (OSError, ValueError):
-            continue
-    return None
+    """The newest usable file saved for this champion on an earlier day."""
+    paths = sorted(raw_root.glob(f"*/{cid}.json"), key=lambda p: p.parent.name, reverse=True)
+    return next((data for p in paths if (data := _saved(p, cid))), None)
+
+
+def current_tables(out_root: Path) -> tuple[Path | None, dict, int]:
+    """The tables in use: folder, manifest and how many champions have skill orders (0 if they can't be read). The
+    count in the manifest can include champions Tencent had nothing for."""
+    from ..show import latest_dir
+
+    folder = latest_dir(out_root)
+    if folder is None:
+        return None, {}, 0
+    try:
+        man = read_json(folder / "manifest.json")
+        return folder, man, len({r["champion_id"] for r in read_csv(folder / "skill_orders.csv")})
+    except (OSError, ValueError, KeyError):
+        return folder, {}, 0
+
+
+_UPDATING = threading.Lock()
 
 
 def update(champion_ids: list[str], data: Path, only: list[str] | None = None, **kw) -> dict | None:
     """Fetch all champions (or `only` these) and rebuild the tables. Champions that can't be fetched keep their last
     saved data, and tables with fewer champions never replace the current ones. Returns the manifest in use, None if
     there is no data at all."""
-    from ..show import latest_dir
+    with _UPDATING:                      # the retry at the start and "Update statistics" can meet: one after the other
+        return _update(champion_ids, data, only, **kw)
 
+
+def _update(champion_ids: list[str], data: Path, only: list[str] | None, **kw) -> dict | None:
     raw_root, out_root = data / "sources" / "tencent", data / "processed" / "tencent"
     today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
     raw, failed = fetch_all(only or champion_ids, raw_root / today_cn, **kw)
     for cid in champion_ids:
         if cid not in raw and (old := _last_saved(raw_root, cid)):
             raw[cid] = old
-    current = latest_dir(out_root)
-    if current:
-        man = read_json(current / "manifest.json")
-        if len(raw) < man["champions"]:
-            return man
+    folder, man, champions = current_tables(out_root)
+    if len(raw) < champions:
+        man["failed"] = failed                   # retry_missing() reads it
+        write_json(folder / "manifest.json", man)
+        return man
     return build_tables(raw, out_root, failed) if raw else None
 
 

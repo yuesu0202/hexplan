@@ -70,11 +70,13 @@ def _fetch(args) -> int:
               f"{', skipped ' + str(man['skipped_augment_rows']) if man['skipped_augment_rows'] else ''}")
         print(f"  {arammeta.ATTRIBUTION}")
     if args.source in ("arammayhem", "all"):
-        from .pipeline import fetch_arammayhem
+        from .pipeline import try_arammayhem
         static = load_static(args.data / "static") or download_static(args.data / "static")
-        man = fetch_arammayhem(args.data, static)
-        print(f"arammayhem: {man['rows']['combos']} curated combos (editorial, not measured), release {man['release']}"
-              f"; {man['rows_with_unresolved']} with an augment name we could not match")
+        man = try_arammayhem(args.data, static, print)
+        if man:
+            print(f"  editorial, not measured; {man['rows_with_unresolved']} with an augment name we could not match")
+        elif args.source == "arammayhem":
+            return 1
     if args.source in ("tencent", "all"):
         static = load_static(args.data / "static") or download_static(args.data / "static")
         ids = sorted(static.champions, key=int)
@@ -165,12 +167,10 @@ def _live(args) -> int:
                           file=sys.stderr)
             else:
                 print("Statistics are up to date.", flush=True)
-                try:
-                    from .pipeline import retry_missing
+                if not args.report:
+                    from .pipeline import retry_in_background
 
-                    retry_missing(args.data)
-                except Exception as e:
-                    print(f"Retry failed ({e.__class__.__name__}: {e}).", file=sys.stderr)
+                    retry_in_background(args.data)
         if args.report:
             from .live.report import report
 

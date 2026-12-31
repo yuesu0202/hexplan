@@ -8,6 +8,7 @@ calibration files `recommend` reads -> one line in data/refresh-log.jsonl.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,13 +95,20 @@ def fetch_arammayhem(data: Path, static) -> dict:
     return arammayhem.build_tables(raw, data / "processed" / "arammayhem", static, prefer)
 
 
-def _try_arammayhem(data: Path, static, log) -> dict | None:
+RETRY = "retry"      # empty file next to the arammayhem releases: the last fetch failed
+
+
+def try_arammayhem(data: Path, static, log) -> dict | None:
     """The curated combos are an extra: without them (or with the last ones) everything else still works."""
+    missing = data / "processed" / "arammayhem" / RETRY
     try:
         man = fetch_arammayhem(data, static)
     except Exception as e:
         log(f"arammayhem: failed ({e.__class__.__name__}: {e}); continuing without new combos")
+        missing.parent.mkdir(parents=True, exist_ok=True)
+        missing.touch()
         return None
+    missing.unlink(missing_ok=True)
     log(f"arammayhem: {man['rows']['combos']} curated combos ({man['release']})")
     return man
 
@@ -113,23 +121,34 @@ def _tencent_line(man: dict | None) -> str:
 
 
 def retry_missing(data: Path, log=print) -> None:
-    """Fetch only what the last refresh could not get: Tencent champions without current data, and the curated combos
-    if there are none. One small file read when nothing is missing."""
+    """Fetch only what the last refresh could not get: Tencent champions without current data, and the curated
+    combos. Reads a few local files when nothing is missing."""
     from .sources import tencent as tc
     from .static import load_static
 
-    current = latest_dir(data / "processed" / "tencent")
-    man = read_json(current / "manifest.json") if current else {}
-    everything = not man.get("champions")
-    no_combos = latest_dir(data / "processed" / "arammayhem") is None
+    _, man, champions = tc.current_tables(data / "processed" / "tencent")
+    everything = not champions
+    combos = data / "processed" / "arammayhem"
+    no_combos = latest_dir(combos) is None or (combos / RETRY).is_file()
     if not (everything or man.get("failed") or no_combos):
         return
     static = load_static(data / "static")
     if everything or man["failed"]:
         log(_tencent_line(tc.update(sorted(static.champions, key=int), data,
                                     only=None if everything else man["failed"])))
-    if no_combos:
-        _try_arammayhem(data, static, log)
+    if no_combos:                      # used from the next start: the live helper loads them once
+        try_arammayhem(data, static, log)
+
+
+def retry_in_background(data: Path, log=print) -> None:
+    """retry_missing() without holding up the start: a source that is down can take minutes to give up on."""
+    def work():
+        try:
+            retry_missing(data, log=log)
+        except Exception as e:
+            log(f"Retry failed: {e.__class__.__name__}: {e}")
+
+    threading.Thread(target=work, name="hexplan-retry", daemon=True).start()
 
 
 def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, tencent: bool = True,
@@ -161,11 +180,14 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
         commit = arammeta_http.fetch(api_dir)
     man = arammeta.build_tables(api_dir, data / "processed" / "arammeta", commit)
     log(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}")
-    am_man = _try_arammayhem(data, static, log)
+    am_man = try_arammayhem(data, static, log)
     tc_man = None
     if tencent:
-        tc_man = tc.update(sorted(static.champions, key=int), data)
-        log(_tencent_line(tc_man))
+        try:
+            tc_man = tc.update(sorted(static.champions, key=int), data)
+            log(_tencent_line(tc_man))
+        except Exception as e:
+            log(f"tencent: failed ({e.__class__.__name__}: {e}); continuing with the last skill orders, if any")
     old_api = None
     if use_git:
         try:

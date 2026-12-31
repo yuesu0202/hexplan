@@ -104,6 +104,25 @@ def test_failed_first_download_retries_unless_part_of_it_arrived(tmp_path, monke
     assert "git died" in a.log_path.read_text(encoding="utf-8")
 
 
+def test_a_missing_source_is_retried_without_holding_up_the_start(tmp_path, monkeypatch):
+    import threading
+
+    from hexplan import pipeline
+
+    a, go, done = _bare_app(tmp_path), threading.Event(), threading.Event()
+    monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: None)
+
+    def retry(data, log):
+        go.wait(5)
+        done.set()
+        raise RuntimeError("still down")
+
+    monkeypatch.setattr(pipeline, "retry_missing", retry)
+    assert a._ensure_data() is True and not done.is_set()
+    go.set()
+    assert done.wait(5)
+
+
 def test_status_follows_games_and_stop(tmp_path):
     from hexplan.live import app as A
 

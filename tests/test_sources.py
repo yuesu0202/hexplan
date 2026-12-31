@@ -3,6 +3,8 @@
 import json
 import shutil
 
+import pytest
+
 from hexplan import pipeline
 from hexplan.show import find_champion, latest_dir, render
 from hexplan.sources import read_csv, read_json
@@ -178,7 +180,8 @@ def test_tencent_down_keeps_the_last_good_data(tmp_path):
 
     shutil.rmtree(tmp_path / "sources")                                        # saved files gone: tables stay
     tencent.update(ids, tmp_path, session=Down(up=["1"], date="20261231"), **quiet)
-    assert _orders(tmp_path) == set(ids)
+    current = latest_dir(tmp_path / "processed" / "tencent")
+    assert _orders(tmp_path) == set(ids) and read_json(current / "manifest.json")["failed"] == ids[1:]
 
 
 def test_an_unknown_folder_never_wins(tmp_path):
@@ -202,7 +205,8 @@ def _fake_sources(monkeypatch, tmp_path, static, tencent_session, arammayhem_up=
 
     monkeypatch.setattr("hexplan.static.download_static", lambda out_dir: static)
     monkeypatch.setattr("shutil.which", lambda name: None)
-    monkeypatch.setattr(arammeta_http, "fetch", lambda api: api.exists() or write_arammeta(api) or "c" * 40)
+    monkeypatch.setattr(arammeta_http, "fetch", lambda api: (None if api.exists() else write_arammeta(api))
+                        or "c" * 40)
     monkeypatch.setattr(arammeta_http, "previous_patch_commit", lambda patch: None)
     monkeypatch.setattr(arammayhem, "fetch", combos)
     monkeypatch.setattr(tencent, "fetch_all", lambda ids, raw_dir: FETCH_ALL(ids, raw_dir, session=tencent_session,
@@ -240,14 +244,89 @@ def test_only_the_missing_source_is_fetched_later(tmp_path, monkeypatch, static)
     assert up.calls == []
 
 
-def test_the_app_retries_a_missing_source_without_holding_up_the_start(tmp_path, monkeypatch):
-    import threading
+def test_combos_missed_by_a_refresh_are_fetched_later_although_old_ones_exist(tmp_path, monkeypatch, static):
+    ids, quiet = sorted(static.champions, key=int), lambda *_: None
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=ids), arammayhem_up=True)
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "static.json").write_text(json.dumps(static.__dict__), encoding="utf-8")
+    pipeline.refresh(tmp_path, log=quiet)
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=ids))
+    pipeline.refresh(tmp_path, log=quiet)                                      # the next one: arammayhem.com is down
+    tried, real = [], pipeline.fetch_arammayhem
+    monkeypatch.setattr(pipeline, "fetch_arammayhem", lambda *a: tried.append(1) or real(*a))
+    pipeline.retry_missing(tmp_path, log=quiet)                                # still down: again at the next start
+    _fake_sources(monkeypatch, tmp_path, static, Down(up=ids), arammayhem_up=True)
+    pipeline.retry_missing(tmp_path, log=quiet)
+    pipeline.retry_missing(tmp_path, log=quiet)
+    assert len(tried) == 2
 
-    from test_app import _bare_app
 
-    a, go, done = _bare_app(tmp_path), threading.Event(), threading.Event()
-    monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: None)
-    monkeypatch.setattr(pipeline, "retry_missing", lambda data, log: go.wait(5) and done.set())
-    assert a._ensure_data() is True and not done.is_set()
-    go.set()
-    assert done.wait(5)
+def test_combos_answers_without_combos_are_not_kept(tmp_path):
+    from hexplan.sources import arammayhem
+
+    class Site:
+        headers, combos = {}, {"error": "maintenance"}
+
+        def get(self, url, timeout=None):
+            data = {"releaseId": "r1"} if url.endswith("index.json") else self.combos
+            r = FakeResp(data)
+            r.content = json.dumps(data).encode()
+            return r
+
+    site = Site()
+    with pytest.raises(ValueError):
+        arammayhem.fetch(tmp_path, session=site)
+    (tmp_path / "r1").mkdir()
+    (tmp_path / "r1" / "combos.json").write_text("<html>", encoding="utf-8")   # saved broken by an earlier version
+    site.combos = {"rows": [{"comboId": "a"}]}
+    assert read_json(arammayhem.fetch(tmp_path, session=site) / "combos.json") == site.combos
+
+
+def test_tencent_gives_up_on_error_answers_too(tmp_path):
+    class Busy(Down):
+        def get(self, url, params=None, headers=None, timeout=None):
+            self.calls.append(params["championid"])
+            return FakeResp({"code": -1, "msg": "busy"})
+
+    s = Busy()
+    assert tencent.update([str(i) for i in range(20)], tmp_path, session=s, sleep=lambda _: None) is None
+    assert len(s.calls) == 6
+
+
+def test_tencent_tables_that_are_empty_or_broken_never_block_new_ones(tmp_path):
+    quiet, root = {"sleep": lambda _: None}, tmp_path / "processed" / "tencent"
+    empty = {"code": 0, "data": {}}
+    tencent.build_tables({"1": empty, "2": empty}, root)                       # earlier versions counted these
+    assert read_json(root / "unknown" / "manifest.json")["champions"] == 2
+    tencent.update(["1", "2"], tmp_path, session=Down(up=["1"]), **quiet)
+    assert latest_dir(root).name == "20261227" and _orders(tmp_path) == {"1"}
+    (root / "20261227" / "manifest.json").write_text('{"champ', encoding="utf-8")
+    assert tencent.update(["1", "2"], tmp_path, session=Down(up=["1", "2"]), **quiet)["champions"] == 2
+
+
+def test_tencent_answers_without_data_do_not_replace_good_data(tmp_path):
+    quiet, ids = {"sleep": lambda _: None}, ["1", "2", "3", "4", "5", "6"]
+    tencent.update(ids, tmp_path, session=Down(up=ids), **quiet)
+    today = next((tmp_path / "sources" / "tencent").iterdir())
+    today.rename(today.with_name("20200101"))
+
+    class Empty(Down):
+        def get(self, url, params=None, headers=None, timeout=None):
+            if params["championid"] == "6":
+                return super().get(url, params)
+            self.calls.append(params["championid"])
+            return FakeResp({"code": 0, "data": {}})
+
+    s = Empty(up=["6"], date="20261230")
+    man = tencent.update(ids, tmp_path, session=s, **quiet)
+    assert man["failed"] == ids[:5] and _orders(tmp_path) == set(ids)
+    assert s.calls == ids                                                      # it answers: one try each, no giving up
+
+
+def test_a_cut_off_tencent_file_is_fetched_again(tmp_path):
+    quiet = {"sleep": lambda _: None}
+    tencent.update(["1"], tmp_path, session=Down(up=["1"]), **quiet)
+    path = next((tmp_path / "sources" / "tencent").glob("*/1.json"))
+    path.write_text(path.read_text(encoding="utf-8")[:50], encoding="utf-8")
+    s = Down(up=["1"])
+    assert tencent.update(["1"], tmp_path, session=s, **quiet)["failed"] == [] and s.calls == ["1"]
