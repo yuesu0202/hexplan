@@ -127,6 +127,8 @@ PLAN = {
     "upgrade_full": {HANS: "这个海克斯会强化{what}：装备栏已满，没有这件。",
                      HANT: "這個海克斯會強化{what}：裝備欄已滿，沒有這件。"},
     "quest_full": {HANS: "任务要求：{item}；装备栏已满，没有这件。", HANT: "任務要求：{item}；裝備欄已滿，沒有這件。"},
+    "bonus_full": {HANS: "装备栏已满：可以买{item}（{n}金币）", HANT: "裝備欄已滿：可以買{item}（{n}金幣）"},
+    "bonus": {HANS: "没有其他推荐的装备：可以买{item}（{n}金币）", HANT: "沒有其他推薦的裝備：可以買{item}（{n}金幣）"},
     "quest_have": {HANS: "任务要求：已有{item}。", HANT: "任務要求：已有{item}。"},
     "quest": {HANS: "任务要求：出{item}。", HANT: "任務要求：出{item}。"},
     "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
@@ -185,7 +187,8 @@ ITEM_HEADS = ("Items (", "Next item (", "Finish the core (", "Items for this aug
 ALT_HEAD = "Alternative for this augment ("  # fits the augment's text, but wins clearly less than the first build
 WEAKER_HEAD = "Popular but weaker ("       # the champion's most played build, when it wins clearly less
 MATCHUP_HEADS = ("Enemy damage ", "Enemy tanks (", "Enemy healing (")    # matchup.lines(): rules from the enemy team
-OTHER_HEADS = ITEM_HEADS + MATCHUP_HEADS + (ALT_HEAD, WEAKER_HEAD, "Skills:")      # everything but item links
+BONUS_HEADS = ("Slots full: buy ", "No other item to suggest: buy ")     # stat_bonus.line(), in place of an item line
+OTHER_HEADS = ITEM_HEADS + BONUS_HEADS + MATCHUP_HEADS + (ALT_HEAD, WEAKER_HEAD, "Skills:")   # everything but item links
 
 
 def _short(line: str, numbers: bool) -> str:
@@ -210,7 +213,8 @@ def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: b
     is only an alternative (one line on top of `limit`), the popular build to avoid (if any), with `matchup` the
     enemy-team lines, and the skill order, each shortened to fit the small window."""
     links = [p for p in plan if not p.startswith(OTHER_HEADS)]
-    items = [p for p in plan if p.startswith(ITEM_HEADS)][:1] + [p for p in plan if p.startswith(ALT_HEAD)][:1]
+    items = [p for p in plan if p.startswith(ITEM_HEADS + BONUS_HEADS)][:1]
+    items += [p for p in plan if p.startswith(ALT_HEAD)][:1]
     weaker = [p.split(", wins ")[0] for p in plan if p.startswith(WEAKER_HEAD)][:1]
     enemy = [p for p in plan if p.startswith(MATCHUP_HEADS)] if matchup else []
     skill_lines = [p for p in plan if p.startswith("Skills:")] if skills else []
@@ -266,6 +270,9 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Next item \(other good items\): (.+)", line)
     if m:
         return P("next_more", opts=ors(m[1]))
+    m = re.fullmatch(r"(Slots full|No other item to suggest): buy (.+) \((\d+) gold\)", line)
+    if m:
+        return P("bonus_full" if m[1] == "Slots full" else "bonus", item=m[2], n=m[3])
     m = re.fullmatch(r"Finish the core \((.+?)\): (.+?), then (.+)", line)
     if m:
         return P("finish_then", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))

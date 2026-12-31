@@ -67,6 +67,10 @@ Ashe · Items
 
 An item you already hold is not suggested again; the rest of the build moves up.
 
+When your slots are full, or no good item is left, and you are level 9 with enough gold, it suggests Stat Bonus (the
+Stat Anvil). That is a rule, not a measured result: an average silver shard is worth about half its price, so items
+come first.
+
 The enemy lines are rules worked out from the enemies' champions and the items they hold:
 - armor or magic resist, depending on the enemy team's damage (when the build shown already has an item of the other
   kind, the build stays and the line is about your other items);
