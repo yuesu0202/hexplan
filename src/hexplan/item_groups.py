@@ -32,6 +32,12 @@ BOUGHT_AS = {"Seraph's Embrace": "Archangel's Staff", "Muramana": "Manamune", "F
              "Diadem of Songs": "Whispering Circlet"}
 
 
+def with_finished(static: StaticData, held: set[str], items: set[str]) -> set[str]:
+    """`held`, plus those of `items` that a held one turns into (Archangel's Staff -> Seraph's Embrace)."""
+    names = {_name(static, h) for h in held}
+    return held | {i for i in items if BOUGHT_AS.get(_name(static, i)) in names}
+
+
 def _name(static: StaticData, iid: str) -> str:
     return (static.items.get(iid) or {}).get("name", "")
 

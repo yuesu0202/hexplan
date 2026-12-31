@@ -46,7 +46,11 @@ Data: AramMeta
 - A recommendation for **this pick round**. Mayhem offers augments at levels 3, 7, 11 and 15, and some augments
   are good early and weak late, or the other way round.
 - **Items for each augment**: an augment that upgrades an item or needs a quest item says so on its card. After
-  you pick, a "Picked: X" panel shows that augment's plan.
+  you pick, a "Picked: X" panel shows that augment's plan. If the augment's text fits another build that wins at
+  most 2 points less than the champion's best one, that build comes first. If the gap is bigger, the best build
+  stays first and the other is marked as an alternative. Once you hold items of the best build, at least as many as of
+  the other, there is no switch. The gap is an average over all augments; nobody publishes builds per
+  augment.
 - **Item builds ranked by win rate**, not by how often they're played. When a champion's most popular build wins
   clearly less, it says so (Ashe's AP build wins about 6.6 points less than crit).
 

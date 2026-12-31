@@ -536,6 +536,90 @@ def test_upgrade_links_cover_components_and_item_effects():
     assert upgrade_items(st, "d") == ("", [])
 
 
+def _two_builds(gap):
+    """An AP build that is the best one, and a crit build that wins `gap` points less and fits a crit augment."""
+    items = {"1": {"name": "Luden", "tags": ["SpellDamage"]}, "2": {"name": "Shadowflame", "tags": ["SpellDamage"]},
+             "3": {"name": "Deathcap", "tags": ["SpellDamage"]},
+             "4": {"name": "Runaan", "tags": ["AttackSpeed", "CriticalStrike"]},
+             "5": {"name": "Kraken", "tags": ["AttackSpeed", "OnHit"]},
+             "6": {"name": "Infinity Edge", "tags": ["CriticalStrike", "Damage"]},
+             "7": {"name": "Zhonya", "tags": ["SpellDamage"]}, "8": {"name": "Boots", "tags": ["Boots"]},
+             "9": {"name": "Rarely", "tags": ["SpellDamage"]},
+             "10": {"name": "Seraph's Embrace", "tags": ["SpellDamage"]},
+             "11": {"name": "Archangel's Staff", "tags": ["SpellDamage"]}}
+    row = lambda g, name, core, lift, opt, pick: {"group": g, "group_name": name, "core": core, "group_games": 9000,
+                                                  "group_lift": lift, "option_item": opt, "option_games": 5000,
+                                                  "option_pick": pick, "option_lcb": 0.01, "option_lift": 0.01}
+    worse = 0.03 - gap / 100
+    return StaticData(items=items), {
+        "ap": [row("ap", "AP burst", "1+2", 0.03, "3", 0.5), row("ap", "AP burst", "1+2", 0.03, "7", 0.2),
+               row("ap", "AP burst", "1+2", 0.03, "9", 0.01), row("ap", "AP burst", "1+2", 0.03, "10", 0.1)],
+        "crit": [row("crit", "Crit", "4+5", worse, "6", 0.5), row("crit", "Crit", "4+5", worse, "7", 0.01)]}
+
+
+CRIT_AUG = {"crit": 1.0, "attack_speed": 1.0}
+BEST = "Items (AP burst): Luden + Shadowflame, then Deathcap (+1.0) or Zhonya (+1.0)"
+
+
+@pytest.mark.parametrize("gap, first", [(1.9, True), (2.0, True), (2.04, True), (2.1, False), (6.7, False)])
+def test_an_augments_text_switches_the_build_only_within_two_points(gap, first):
+    from hexplan.recommend import item_lines
+
+    st, groups = _two_builds(gap)
+    lines = item_lines(groups, st, aug=CRIT_AUG)
+    core = "Runaan + Kraken, then Infinity Edge (+1.0) or Zhonya (+1.0)"
+    if first:
+        assert lines == [f"Items for this augment (Crit): {core}", BEST]
+    else:
+        assert lines == [BEST, f"Alternative for this augment (Crit, {gap} points weaker on average): {core}"]
+
+
+@pytest.mark.parametrize("gap", [1.0, 6.7])
+def test_held_items_of_the_best_build_keep_it(gap):
+    from hexplan.recommend import item_lines
+
+    st, groups = _two_builds(gap)
+    says = lambda owned: " / ".join(item_lines(groups, st, owned, CRIT_AUG))
+    assert "this augment" not in says(["3"]) and says(["3"]).startswith("Items (AP burst)")    # one item is enough
+    assert "this augment" not in says(["7"])                 # Zhonya: 20% there, 1% in the crit build
+    assert "this augment" not in says(["3", "6"])            # one of each: stay
+    assert "this augment (Crit" in says(["6"]) and "this augment (Crit" in says(["8"])        # its own item, boots
+    assert "this augment (Crit" in says(["9"])               # 1% of the best build's players: says nothing
+    assert "this augment" not in says(["11"])                # turns into Seraph's Embrace
+
+
+def test_a_half_held_core_of_a_much_weaker_build_is_left_for_the_best_one():
+    from hexplan.recommend import item_lines
+
+    st, near = _two_builds(1.0)
+    _, far = _two_builds(6.7)
+    first = lambda groups, owned: item_lines(groups, st, owned)[0]
+    assert first(far, ["4", "3"]).startswith("Items (AP burst)")          # one of each: the better build
+    assert first(near, ["4", "3"]).startswith("Finish the core (Crit)")
+    assert first(far, ["4"]).startswith("Finish the core (Crit)")         # nothing of the better build
+    assert first(far, ["4", "6", "3"]).startswith("Finish the core (Crit)")
+
+
+def test_an_alternative_build_in_the_panel_in_three_languages():
+    from hexplan.live import i18n
+    from hexplan.recommend import item_lines
+
+    st, groups = _two_builds(6.7)
+    lines = item_lines(groups, st, aug=CRIT_AUG)
+    show = lambda lg, numbers: [i18n.plan_line(x, lg) for x in i18n.short_plan(lines, numbers=numbers)][1]
+    core = "Runaan + Kraken"
+    assert show(i18n.EN, False) == \
+        f"Alternative for this augment (Crit, clearly weaker on average): {core}, then Infinity Edge or Zhonya"
+    assert show(i18n.EN, True).startswith("Alternative for this augment (Crit, 6.7 points weaker on average): ")
+    assert show(i18n.HANS, False) == f"此海克斯的备选（暴击，平均明显较弱）：{core}，然后 Infinity Edge 或 Zhonya"
+    assert show(i18n.HANS, True).startswith("此海克斯的备选（暴击，平均低 6.7 个百分点）：")
+    assert show(i18n.HANT, False) == f"此海克斯的備選（暴擊，平均明顯較弱）：{core}，然後 Infinity Edge 或 Zhonya"
+    assert show(i18n.HANT, True).startswith("此海克斯的備選（暴擊，平均低 6.7 個百分點）：")
+    assert "6.7" not in i18n.item_note(lines) and "6.7" in i18n.item_note(lines, numbers=True)     # under the card
+    assert i18n.plan_line("Alternative for this augment (Crit, clearly weaker on average): A + B", i18n.HANS) == \
+        "此海克斯的备选（暴击，平均明显较弱）：A + B"
+
+
 def test_item_advice_fits_the_augment():
     from hexplan.live import i18n
     from hexplan.recommend import item_lines
@@ -562,3 +646,17 @@ def test_item_advice_fits_the_augment():
         "配合此海克斯（暴击）：Runaan + Kraken，然后 Infinity Edge"
     assert i18n.plan_line("This augment upgrades Sheen: build Lich Bane (or Trinity Force), in 2% of this "
                           "champion's games, lift +2.5 pp.", i18n.HANS) == "这个海克斯会强化Sheen：出Lich Bane 或 Trinity Force。"
+
+
+def test_the_numbers_setting_reaches_the_panel_and_the_note_under_the_card():
+    from hexplan.live.engine import Recommender
+    from hexplan.live import i18n
+
+    rec = Recommender.__new__(Recommender)
+    rec.static, rec.locale, rec.augment_by_english = StaticData(), "en_us", {}
+    line = "Alternative for this augment (Crit, 6.7 points weaker on average): Runaan + Kraken"
+    rec._plan_lines = lambda *a, **k: [line]
+    for on in (False, True):
+        rec.show_numbers = on
+        assert ("6.7" in str(rec._panel_plan([line])["panel_plan"])) == on
+    assert len(i18n.short_plan(["link 1", "link 2", "link 3", "Items (A): x", line, "Skills: max Q (x)"])) == 6
