@@ -152,3 +152,31 @@ def test_resolve_augment_prefers_ids_with_data_and_upgrade_link():
     assert resolve_augment(s, "nothing", prefer=set()) is None
     assert upgrade_item(s, "1500") == "3157"
     assert upgrade_item(s, "1028") is None
+
+
+def test_names_in_a_chinese_client_and_names_without_letters():
+    from hexplan.recommend import resolve_item
+    from hexplan.show import find_champion
+
+    item = lambda name: {"name": name, "total": 1300, "purchasable": True, "tags": [], "into": [], "from": []}
+    s = StaticData(champions={"62": "Wukong", "20": "Nunu & Willump", "36": "Dr. Mundo"},
+                   champion_info={"62": {"ddragon_id": "MonkeyKing"}, "20": {"ddragon_id": "Nunu"}},
+                   champion_names={"zh_cn": {"62": "齐天大圣"}, "zh_tw": {"62": "悟空"}},
+                   augments={"5": {"name": "???"}, "1100": {"name": "Eureka"}, "1200": {"name": "Erosion"},
+                             "1300": {"name": "Eruption"}},
+                   augment_names={"zh_cn": {"1100": "尤里卡", "1200": "侵蚀", "1300": "爆发"},
+                                  "zh_my": {"1100": "尤里卡", "1200": "腐蚀", "1300": "侵蚀"}},
+                   items={"1038": item("B. F. Sword"), "772139": item("")},
+                   item_names={"zh_cn": {"1038": "暴风大剑", "772139": ""}})
+    every = {"5", "1100", "1200", "1300"}
+    assert resolve_augment(s, "尤里卡", every) == resolve_augment(s, "eureka", every) == "1100"
+    assert resolve_augment(s, "海克斯", every) is None          # not "???", whose name has no letters
+    assert resolve_augment(s, "???", every) == "5"
+    assert resolve_augment(s, "!!", every) is None and resolve_augment(s, "", every) is None
+    assert resolve_augment(s, "侵蚀", every) is None            # a different augment in each client: don't guess
+    assert resolve_augment(s, "侵蚀", {"1300"}) == "1300"
+    assert resolve_item(s, "暴风大剑") == resolve_item(s, "bf sword") == "1038"
+    assert resolve_item(s, "无尽之刃") is None and resolve_item(s, "") is None
+    assert [find_champion(s, q) for q in ("MonkeyKing", "悟空", "齐天大圣", "wukong")] == ["62"] * 4
+    assert find_champion(s, "nunu") == "20" and find_champion(s, "Dr Mundo") == "36"
+    assert find_champion(s, "???") is None and find_champion(s, "阿狸") is None

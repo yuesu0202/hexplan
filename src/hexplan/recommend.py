@@ -16,18 +16,35 @@ WEAPON_OF_DESTINY = "3081"
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    """Letters and digits of any language, lower case."""
+    return re.sub(r"[\W_]", "", s.lower())
+
+
+def _by_name(q: str, tables: list[dict[str, str]]) -> list[str]:
+    """The ids whose name is `q`, else those whose name starts with it. tables: id -> name, English first, then the
+    client's other languages. English wins; the others count together, as one name can mean different things in them."""
+    key = _norm(q)
+    if not key:                  # "???" is an augment's name; don't let it match everything
+        return [i for i, n in tables[0].items() if n and n == q]
+    for same in (str.__eq__, str.startswith):
+        for group in (tables[:1], tables[1:]):
+            hits = list(dict.fromkeys(i for table in group for i, n in table.items() if same(_norm(n or ""), key)))
+            if hits:
+                return hits
+    return []
 
 
 def resolve_augment(static: StaticData, query: str, prefer: set[str]) -> str | None:
-    """Id or English name. Arena and Mayhem share some names, so ids with data for this champion win."""
+    """Id or name (English, or as in a Chinese client). Arena and Mayhem share some names, so ids with data for this
+    champion win. None also when two of those share a Chinese name: better unknown than the wrong one."""
     q = query.strip()
     if q.isdigit():
         return q
-    hits = [aid for aid, a in static.augments.items() if _norm(a["name"]) == _norm(q)]
-    if not hits:
-        hits = [aid for aid, a in static.augments.items() if _norm(a["name"]).startswith(_norm(q))]
+    english = {aid: a["name"] for aid, a in static.augments.items()}
+    hits = _by_name(q, [english, *(static.augment_names or {}).values()])
     preferred = [h for h in hits if h in prefer]
+    if len(preferred) > 1 and not any(_norm(english[h]).startswith(_norm(q)) for h in preferred):
+        return None
     pool = preferred or hits
     return sorted(pool, key=int)[0] if pool else None
 
@@ -314,9 +331,9 @@ def resolve_item(static: StaticData, query: str) -> str | None:
     q = query.strip()
     if q.isdigit():
         return q if q in static.items else None
-    hits = [iid for iid, it in static.items.items() if _norm(it["name"]) == _norm(q) and it.get("purchasable")]
-    hits = hits or [iid for iid, it in static.items.items() if _norm(it["name"]).startswith(_norm(q))
-                    and it.get("purchasable")]
+    shop = {iid: it["name"] for iid, it in static.items.items() if it.get("purchasable")}
+    local = [{iid: n for iid, n in names.items() if iid in shop} for names in (static.item_names or {}).values()]
+    hits = _by_name(q, [shop, *local])
     return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
 
 
@@ -366,10 +383,10 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
     offered, held_ids, item_ids = [], [], {}
     for q in offered_q:
         aid = resolve_augment(static, q, have)
-        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r})"))
+        (offered.append(aid) if aid else lines.append(f"(unknown or ambiguous augment {q!r})"))
     for q in held or []:
         aid = resolve_augment(static, q, have)
-        (held_ids.append(aid) if aid else lines.append(f"(unknown held augment {q!r})"))
+        (held_ids.append(aid) if aid else lines.append(f"(unknown or ambiguous held augment {q!r})"))
     for q in items or []:
         iid = resolve_item(static, q)
         if iid:
