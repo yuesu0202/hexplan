@@ -460,6 +460,33 @@ def test_reason_in_chinese_and_trap_combos_are_not_a_reason():
     assert _reason(out, {"advice": "", "ties": ["2"]}, i18n.HANS, text) == "与钝击很接近；化虚为实更适合这名英雄和当前出装。"
 
 
+@pytest.mark.parametrize("missing", ["no data", "not read"])
+def test_a_weak_card_is_not_called_the_best_when_another_card_has_no_score(missing):
+    from hexplan.live import i18n
+    from hexplan.live.engine import _reason
+
+    cards = [{"augment_id": "1", "name": "A", "score": -0.8, "tier": "weak"},
+             {"augment_id": "2", "name": "B", "score": -3.0, "tier": "weak"},
+             {"augment_id": None if missing == "not read" else "3", "name": "?", "score": None, "tier": missing}]
+    out = {"cards": cards, "best": "1", "tie_break": None, "pick": "1", "round": 2}
+    advice = "take 1" if missing == "no data" else "all below the champion's average: consider a reroll"
+    ties = []
+    say = lambda lg=i18n.EN: _reason(out, {"advice": advice, "ties": ties}, lg)
+    assert say() == "Weak on this champion, but the best of the cards with a score."
+    assert say(i18n.HANS) == "这名英雄用它偏弱，但在有评分的卡片中最好。"
+    assert say(i18n.HANT) == "這名英雄用它偏弱，但在有評分的卡片中最好。"
+    ties, out["pick"], out["tie_break"] = ["2"], "2", "2"      # the lower score is picked because it fits better
+    assert say() == "Weak on this champion, like the other cards with a score; near tie, this one fits better."
+    assert say(i18n.HANS) == "有评分的卡片在这名英雄上都偏弱；很接近，这个更合适。"
+    ties, out["pick"], out["tie_break"] = [], "1", None
+    cards[1].update(score=None, tier="no data")
+    assert say() == "Weak on this champion; there is no score for the other cards."
+    assert say(i18n.HANT) == "這名英雄用它偏弱；其他卡片沒有評分。"
+    cards[0].update(score=-0.2, tier="average")
+    advice = "take 1"
+    assert say() == "Best for this champion in this round."
+
+
 def test_same_cards_after_close_is_a_reopen_not_a_pick():
     s = Session()
     s.on_feed(5.0)
