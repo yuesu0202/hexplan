@@ -112,6 +112,26 @@ def _tencent_line(man: dict | None) -> str:
             + (f", {len(man['failed'])} not updated" if man["failed"] else ""))
 
 
+def retry_missing(data: Path, log=print) -> None:
+    """Fetch only what the last refresh could not get: Tencent champions without current data, and the curated combos
+    if there are none. One small file read when nothing is missing."""
+    from .sources import tencent as tc
+    from .static import load_static
+
+    current = latest_dir(data / "processed" / "tencent")
+    man = read_json(current / "manifest.json") if current else {}
+    everything = not man.get("champions")
+    no_combos = latest_dir(data / "processed" / "arammayhem") is None
+    if not (everything or man.get("failed") or no_combos):
+        return
+    static = load_static(data / "static")
+    if everything or man["failed"]:
+        log(_tencent_line(tc.update(sorted(static.champions, key=int), data,
+                                    only=None if everything else man["failed"])))
+    if no_combos:
+        _try_arammayhem(data, static, log)
+
+
 def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, tencent: bool = True,
             log=print) -> dict:
     from .sources import tencent as tc

@@ -165,6 +165,12 @@ def _live(args) -> int:
                           file=sys.stderr)
             else:
                 print("Statistics are up to date.", flush=True)
+                try:
+                    from .pipeline import retry_missing
+
+                    retry_missing(args.data)
+                except Exception as e:
+                    print(f"Retry failed ({e.__class__.__name__}: {e}).", file=sys.stderr)
         if args.report:
             from .live.report import report
 

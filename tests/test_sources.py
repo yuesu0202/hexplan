@@ -8,6 +8,8 @@ from hexplan.show import find_champion, latest_dir, render
 from hexplan.sources import read_csv, read_json
 from hexplan.sources import arammeta, tencent
 
+FETCH_ALL = tencent.fetch_all
+
 
 def _slot(g, wr):
     return {"g": g, "wr": wr, "rawWr": wr, "lift": round(wr - 0.52, 4), "show": 1}
@@ -198,13 +200,12 @@ def _fake_sources(monkeypatch, tmp_path, static, tencent_session, arammayhem_up=
         (out / "combos.json").write_text('{"rows": []}', encoding="utf-8")
         return out
 
-    fetch_all = tencent.fetch_all
     monkeypatch.setattr("hexplan.static.download_static", lambda out_dir: static)
     monkeypatch.setattr("shutil.which", lambda name: None)
     monkeypatch.setattr(arammeta_http, "fetch", lambda api: api.exists() or write_arammeta(api) or "c" * 40)
     monkeypatch.setattr(arammeta_http, "previous_patch_commit", lambda patch: None)
     monkeypatch.setattr(arammayhem, "fetch", combos)
-    monkeypatch.setattr(tencent, "fetch_all", lambda ids, raw_dir: fetch_all(ids, raw_dir, session=tencent_session,
+    monkeypatch.setattr(tencent, "fetch_all", lambda ids, raw_dir: FETCH_ALL(ids, raw_dir, session=tencent_session,
                                                                              sleep=lambda _: None))
     monkeypatch.setattr(pipeline, "analyze", lambda *a, **k: {})
 
@@ -217,3 +218,36 @@ def test_refresh_goes_on_when_arammayhem_is_down(tmp_path, monkeypatch, static):
     assert _orders(tmp_path) == set(ids)
     assert res["log_entry"]["arammayhem_release"] is None
     assert any("arammayhem.com is down" in x for x in lines)
+
+
+def test_only_the_missing_source_is_fetched_later(tmp_path, monkeypatch, static):
+    ids = sorted(static.champions, key=int)
+    s = Down(up=ids[1:])
+    _fake_sources(monkeypatch, tmp_path, static, s)
+    pipeline.refresh(tmp_path, log=lambda *_: None)
+    monkeypatch.setattr("hexplan.static.load_static", lambda d: static)
+    assert _orders(tmp_path) == set(ids[1:])
+
+    up = Down(up=ids)
+    _fake_sources(monkeypatch, tmp_path, static, up, arammayhem_up=True)
+    pipeline.retry_missing(tmp_path, log=lambda *_: None)
+    assert up.calls == ids[:1] and _orders(tmp_path) == set(ids)               # the failed champion, nothing else
+    assert latest_dir(tmp_path / "processed" / "arammayhem").name == "website_1"
+
+    up.calls.clear()
+    monkeypatch.setattr(pipeline, "fetch_arammayhem", None)                    # would fail if called
+    pipeline.retry_missing(tmp_path, log=lambda *_: None)
+    assert up.calls == []
+
+
+def test_the_app_retries_a_missing_source_without_holding_up_the_start(tmp_path, monkeypatch):
+    import threading
+
+    from test_app import _bare_app
+
+    a, go, done = _bare_app(tmp_path), threading.Event(), threading.Event()
+    monkeypatch.setattr("hexplan.live.runner.update_reason", lambda root: None)
+    monkeypatch.setattr(pipeline, "retry_missing", lambda data, log: go.wait(5) and done.set())
+    assert a._ensure_data() is True and not done.is_set()
+    go.set()
+    assert done.wait(5)

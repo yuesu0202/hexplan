@@ -306,6 +306,7 @@ class App:
 
         reason = update_reason(self.data_root)
         if not reason:
+            threading.Thread(target=self._retry_missing, name="hexplan-retry", daemon=True).start()
             return True
         retry = getattr(self, "_download_failed", False)
         self.set_state("downloading")
@@ -326,6 +327,15 @@ class App:
                 self._download_failed = True
                 return False
             return True                       # play with what is here (from before, or the part that arrived)
+
+    def _retry_missing(self) -> None:
+        """A source that was down at the last refresh: try it again, without holding up the start."""
+        from ..pipeline import retry_missing
+
+        try:
+            retry_missing(self.data_root, log=self.echo)
+        except Exception as e:
+            self.echo(f"Retry failed: {e.__class__.__name__}: {e}")
 
     def _live(self) -> None:
         from .mouse import MouseWatcher
