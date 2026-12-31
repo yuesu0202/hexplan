@@ -21,9 +21,20 @@ def parse_version(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
 
+STAGES = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2}      # any other word (rc, pre ...) comes after these
+
+
+def order(v: str) -> tuple:
+    """Sort key: 0.6.0-beta.2 < 0.6.0-beta.10 < 0.6.0-rc1 < 0.6.0 = 0.6 < 0.6.1."""
+    numbers = parse_version(v)
+    while numbers and numbers[-1] == 0:
+        numbers = numbers[:-1]
+    m = re.match(r"v?\d+(?:\.\d+)*[-._]?([a-z]+)[-._]?(\d*)", (v or "").strip().lower())
+    return (numbers, 0, STAGES.get(m[1], 3), int(m[2] or 0)) if m else (numbers, 1, 0, 0)
+
+
 def newer(latest: str, current: str = __version__) -> bool:
-    a, b = parse_version(latest), parse_version(current)
-    return bool(a) and a > b
+    return bool(parse_version(latest)) and order(latest) > order(current)
 
 
 def pick_latest(releases: list[dict]) -> dict | None:
@@ -33,26 +44,23 @@ def pick_latest(releases: list[dict]) -> dict | None:
         if not isinstance(d, dict) or d.get("draft"):
             continue
         v = str(d.get("tag_name", "")).lstrip("v")
-        if parse_version(v) and (best is None or parse_version(v) > parse_version(best["version"])):
+        if parse_version(v) and (best is None or order(v) > order(best["version"])):
             best = {"version": v, "url": d.get("html_url") or RELEASES_PAGE}
     return best
 
 
 def latest_release(timeout: float = 5.0) -> dict | None:
-    """{'version', 'url'} of the newest published release, or None (offline, no release yet)."""
-    try:
-        import requests
+    """{'version', 'url'} of the newest published release, None if there is none yet. Raises if GitHub can't be
+    asked (offline, rate limit)."""
+    import requests
 
-        r = requests.get(RELEASES_URL, timeout=timeout,
-                         headers={"User-Agent": "hexplan-research", "Accept": "application/vnd.github+json"})
-        if r.status_code != 200:
-            return None
-        return pick_latest(r.json())
-    except Exception:
-        return None
+    r = requests.get(RELEASES_URL, timeout=timeout,
+                     headers={"User-Agent": "hexplan-research", "Accept": "application/vnd.github+json"})
+    r.raise_for_status()
+    return pick_latest(r.json())
 
 
 def check() -> dict | None:
-    """The latest release if it is newer than this version, else None."""
+    """The latest release if it is newer than this version, else None. Raises if it can't be checked."""
     rel = latest_release()
     return rel if rel and newer(rel["version"]) else None
