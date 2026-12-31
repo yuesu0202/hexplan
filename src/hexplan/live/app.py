@@ -97,6 +97,7 @@ T = {
     "autostart": {EN: "Start with Windows (in the tray)", HANS: "开机自动启动（在托盘）", HANT: "開機自動啟動（在系統匣）"},
     "check_updates": {EN: "Check for new versions", HANS: "检查新版本", HANT: "檢查新版本"},
     "check_now": {EN: "Check now", HANS: "立即检查", HANT: "立即檢查"},
+    "check_failed": {EN: "Could not check for updates.", HANS: "无法检查更新。", HANT: "無法檢查更新。"},
     "up_to_date": {EN: "You have the latest version.", HANS: "已是最新版本。", HANT: "已是最新版本。"},
     "refresh": {EN: "Update statistics", HANS: "更新统计数据", HANT: "更新統計資料"},
     "refreshing": {EN: "Updating…", HANS: "更新中…", HANT: "更新中…"},
@@ -203,9 +204,10 @@ def set_autostart(on: bool) -> None:
 def has_statistics(data_root: Path) -> bool:
     """Enough to play with: the game data and one processed arammeta patch (even without the analysis)."""
     from ..show import latest_dir
+    from ..static import load_static
 
     processed = latest_dir(data_root / "processed" / "arammeta")
-    return processed is not None and (data_root / "static" / "static.json").is_file()
+    return processed is not None and load_static(data_root / "static") is not None
 
 
 class App:
@@ -302,10 +304,12 @@ class App:
 
     # --- workers ---
     def _ensure_data(self) -> bool:
+        from ..pipeline import retry_in_background
         from .runner import update_reason
 
         reason = update_reason(self.data_root)
         if not reason:
+            retry_in_background(self.data_root, log=self.echo)
             return True
         retry = getattr(self, "_download_failed", False)
         self.set_state("downloading")
@@ -315,7 +319,7 @@ class App:
         try:
             from ..pipeline import refresh
 
-            refresh(self.data_root, out=self.data_root / "FINDINGS.md", tencent=True)
+            refresh(self.data_root, out=self.data_root / "FINDINGS.md", tencent=True, log=self.echo)
             return True
         except Exception as e:
             self.echo(f"Refresh failed: {e.__class__.__name__}: {e}")
@@ -365,13 +369,19 @@ class App:
     def _check_updates(self, manual: bool = False, done=None) -> None:
         from .. import update
 
-        rel = update.check()
+        try:
+            rel, text = update.check(), "up_to_date"
+        except Exception as e:
+            rel, text = None, "check_failed"
+            if manual:                       # the check at start stays quiet
+                self.echo(f"Update check failed: {e.__class__.__name__}: {e}")
         if rel:
+            text = "update_tip"
             self.release = rel
             self.set_state(self.state)
             self.notify(tr("update_tip", self.lg, v=rel["version"]))
         if done:
-            self.ov.post("call", lambda: done(rel))
+            self.ov.post("call", lambda: done(tr(text, self.lg, **({"v": rel["version"]} if rel else {}))))
 
     # --- settings ---
     def apply(self) -> None:

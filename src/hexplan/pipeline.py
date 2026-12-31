@@ -8,6 +8,7 @@ calibration files `recommend` reads -> one line in data/refresh-log.jsonl.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +17,7 @@ from . import analysis, paths
 from .category import CategoryData, Features, evaluate
 from .model import Model
 from .show import latest_dir
-from .sources import arammayhem, arammeta, read_json
+from .sources import RETRY, arammayhem, arammeta, mark, read_json, write_json
 
 CATEGORY_FILE = "category.json"
 
@@ -49,9 +50,9 @@ def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = Non
         sources.append(f"arammeta {man['patch']} ({old_commit[:10]}, {man['games']} games)")
         k_cal = rep["round_deviation"].get("k_round_calibrated")
         if k_cal:
-            (new_dir / Model.CALIBRATION).write_text(json.dumps(
-                {"k_round": k_cal, "old_patch": man["patch"], "old_commit": old_commit,
-                 "observed_r": rep["round_deviation"]["observed_r"]}, indent=1), encoding="utf-8")
+            write_json(new_dir / Model.CALIBRATION, {
+                "k_round": k_cal, "old_patch": man["patch"], "old_commit": old_commit,
+                "observed_r": rep["round_deviation"]["observed_r"]})
         log("replication and round calibration done")
     results["decision_impact"] = analysis.decision_impact(Model.load(new_dir))
     cat = CategoryData.load(new_dir)
@@ -63,7 +64,7 @@ def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = Non
         if sim300.get(name, 0) > 0:
             used = {"name": name, "beta": ev["fits"][name]["beta"], "k": ev["fits"][name]["k"],
                     "tested_against": results["old_patch"], "error_removed_at_300_games": sim300[name]}
-            (new_dir / CATEGORY_FILE).write_text(json.dumps(used, indent=1), encoding="utf-8")
+            write_json(new_dir / CATEGORY_FILE, used)
             ev["used"] = used
         results["category"] = ev
         log("category fit done")
@@ -94,10 +95,60 @@ def fetch_arammayhem(data: Path, static) -> dict:
     return arammayhem.build_tables(raw, data / "processed" / "arammayhem", static, prefer)
 
 
+def try_arammayhem(data: Path, static, log) -> dict | None:
+    """The curated combos are an extra: without them (or with the last ones) everything else still works."""
+    unfinished = data / "processed" / "arammayhem" / RETRY
+    mark(unfinished)
+    try:
+        man = fetch_arammayhem(data, static)
+    except Exception as e:
+        log(f"arammayhem: failed ({e.__class__.__name__}: {e}); continuing without new combos")
+        return None
+    unfinished.unlink(missing_ok=True)
+    log(f"arammayhem: {man['rows']['combos']} curated combos ({man['release']})")
+    return man
+
+
+def _tencent_line(man: dict | None) -> str:
+    if not man:
+        return "tencent: no answer; no skill orders until it can be reached"
+    return (f"tencent: stats date {man['stat_date']}, {man['champions']} champions"
+            + (f", {len(man['failed'])} not updated" if man["failed"] else ""))
+
+
+def retry_missing(data: Path, log=print) -> None:
+    """Fetch only what the last refresh could not get: Tencent champions without current data, and the curated
+    combos. Reads a few local files when nothing is missing."""
+    from .sources import tencent as tc
+    from .static import load_static
+
+    _, man, champions = tc.current_tables(data / "processed" / "tencent")
+    everything = not champions or (data / "processed" / "tencent" / RETRY).is_file()
+    combos = data / "processed" / "arammayhem"
+    no_combos = latest_dir(combos) is None or (combos / RETRY).is_file()
+    if not (everything or man.get("failed") or no_combos):
+        return
+    static = load_static(data / "static")
+    if everything or man.get("failed"):
+        log(_tencent_line(tc.update(sorted(static.champions, key=int), data,
+                                    only=None if everything else man["failed"])))
+    if no_combos:                      # used from the next start: the live helper loads them once
+        try_arammayhem(data, static, log)
+
+
+def retry_in_background(data: Path, log=print) -> None:
+    """retry_missing() without holding up the start: a source that is down can take minutes to give up on."""
+    def work():
+        try:
+            retry_missing(data, log=log)
+        except Exception as e:
+            log(f"Retry failed: {e.__class__.__name__}: {e}")
+
+    threading.Thread(target=work, name="hexplan-retry", daemon=True).start()
+
+
 def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, tencent: bool = True,
             log=print) -> dict:
-    from datetime import timedelta
-
     from .sources import tencent as tc
     from .static import download_static
 
@@ -125,14 +176,14 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
         commit = arammeta_http.fetch(api_dir)
     man = arammeta.build_tables(api_dir, data / "processed" / "arammeta", commit)
     log(f"arammeta: patch {man['patch']}, {man['games']} games, commit {commit[:10]}")
-    am_man = fetch_arammayhem(data, static)
-    log(f"arammayhem: {am_man['rows']['combos']} curated combos ({am_man['release']})")
+    am_man = try_arammayhem(data, static, log)
     tc_man = None
     if tencent:
-        today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
-        raw, failed = tc.fetch_all(sorted(static.champions, key=int), data / "sources" / "tencent" / today_cn)
-        tc_man = tc.build_tables(raw, data / "processed" / "tencent", failed)
-        log(f"tencent: stats date {tc_man['stat_date']}, {tc_man['champions']} champions")
+        try:
+            tc_man = tc.update(sorted(static.champions, key=int), data)
+            log(_tencent_line(tc_man))
+        except Exception as e:
+            log(f"tencent: failed ({e.__class__.__name__}: {e}); continuing with the last skill orders, if any")
     old_api = None
     if use_git:
         try:
@@ -141,9 +192,13 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
             log(f"previous patch: git failed ({e.__class__.__name__}: {e})")
             prev = None
     else:
-        prev = arammeta_http.previous_patch_commit(man["patch"])
-        if prev:
-            old_api = arammeta_http.snapshot(prev[0], data / "sources" / f"arammeta-{prev[0][:10]}")
+        try:
+            prev = arammeta_http.previous_patch_commit(man["patch"])
+            if prev:
+                old_api = arammeta_http.snapshot(prev[0], data / "sources" / f"arammeta-{prev[0][:10]}")
+        except Exception as e:                       # the same over HTTPS
+            log(f"previous patch: download failed ({e.__class__.__name__}: {e})")
+            prev = None
     if prev:
         log(f"previous patch {prev[1]}: last arammeta snapshot {prev[0][:10]}")
     else:
@@ -152,11 +207,9 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
     entry = {"started": started, "patch": man["patch"], "commit": commit, "games": man["games"],
              "new_patch": bool(before is None or before.name != man["patch"]),
              "previous": {"patch": prev[1], "commit": prev[0]} if prev else None,
-             "static_version": static.version, "arammayhem_release": am_man["release"],
+             "static_version": static.version, "arammayhem_release": am_man["release"] if am_man else None,
              "tencent_date": tc_man["stat_date"] if tc_man else None,
-             "k_round": json.loads((data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION)
-                                   .read_text(encoding="utf-8")).get("k_round")
-             if (data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION).is_file() else None,
+             "k_round": Model.calibration(data / "processed" / "arammeta" / man["patch"]).get("k_round"),
              "prior": (results.get("category") or {}).get("used", {}).get("name")}
     with open(data / "refresh-log.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")

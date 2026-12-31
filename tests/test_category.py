@@ -224,6 +224,87 @@ def test_item_lines_follow_what_you_own():
     assert len(item_lines(groups, st, ["99"])) == 2                       # nothing relevant owned: the usual groups
 
 
+def test_item_lines_only_name_items_that_can_be_held_together():
+    from hexplan.live import i18n
+    from hexplan.recommend import item_lines
+    from hexplan.static import StaticData
+
+    st = StaticData(items={i: {"name": n, "from": f} for i, n, f in
+                           [("1", "Luden", []), ("2", "Shadowflame", []), ("3", "Void Staff", ["9"]),
+                            ("4", "Cryptbloom", ["9"]), ("5", "Deathcap", []), ("6", "Terminus", []),
+                            ("7", "Kraken", []), ("8", "Mortal Reminder", []), ("9", "Blighting Jewel", [])]})
+    row = lambda name, core, games, opt, lcb: {"core": core, "group_name": name, "group_games": games,
+                                               "option_item": opt, "option_games": 5000, "option_lcb": lcb,
+                                               "option_lift": lcb}
+    ap = [row("AP", "1+2", 9000, "3", 0.03), row("AP", "1+2", 9000, "4", 0.02), row("AP", "1+2", 9000, "5", 0.01)]
+    on_hit = [row("On-hit", "7+6", 8000, "8", 0.02)]
+    groups = {"a": ap, "b": on_hit}
+    # Void Staff and Cryptbloom exclude each other; Terminus excludes Mortal Reminder: a core without "then"
+    assert item_lines(groups, st) == ["Items (AP): Luden + Shadowflame, then Void Staff (+3.0) or Deathcap (+1.0)",
+                                      "Items (On-hit): Kraken + Terminus"]
+    assert item_lines(groups, st, ["1", "2", "4"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap (+1.0)"]
+    assert "Void Staff" in item_lines(groups, st, ["1", "2", "9"])[0]     # its own component doesn't exclude it
+    assert item_lines(groups, st, ["7", "4"]) == \
+        ["Items (AP): Luden + Shadowflame, then Deathcap (+1.0)"]          # no Terminus next to Cryptbloom
+    assert item_lines({"a": ap[:1]}, st, ["1", "2", "3"]) == []           # all bought: no empty "Finish the core"
+    assert i18n.plan_line("Items (Crit): Kraken + Terminus", i18n.HANS) == "出装（暴击）：Kraken + Terminus"
+    assert i18n.plan_line("Items for this augment (Crit): Kraken + Terminus", i18n.HANT) == \
+        "配合此海克斯（暴擊）：Kraken + Terminus"
+
+
+def test_a_staff_that_transforms_does_not_exclude_what_it_becomes():
+    from hexplan.recommend import item_lines
+    from hexplan.static import StaticData
+
+    st = StaticData(items={i: {"name": n, "from": []} for i, n in           # as in Data Dragon: no link between them
+                           {"3003": "Archangel's Staff", "3040": "Seraph's Embrace", "1": "Rod of Ages",
+                            "2": "Riftmaker", "3": "Sterak's Gage"}.items()})
+    groups = {"a": [{"core": "1+3040", "group_name": "AP", "group_games": 9000, "option_item": o, "option_games": 5000,
+                     "option_lcb": 0.02, "option_lift": 0.02} for o in ("3", "2")]}
+    assert item_lines(groups, st, ["3003"]) == ["Items (AP): Rod of Ages + Seraph's Embrace, then Riftmaker (+2.0)"]
+    assert item_lines(groups, st, ["1", "3003"]) == ["Finish the core (AP): Seraph's Embrace, then Riftmaker (+2.0)"]
+
+
+def test_transformed_items_follow_the_rules_of_the_item_you_buy():
+    from hexplan.item_groups import can_add
+    from hexplan.static import StaticData
+
+    st = StaticData(items={i: {"name": n, "from": f} for i, n, f in
+                           [("3070", "Tear of the Goddess", []), ("3003", "Archangel's Staff", ["3070"]),
+                            ("3040", "Seraph's Embrace", []), ("3004", "Manamune", ["3070"]), ("3042", "Muramana", [])]})
+    assert not can_add(st, ["3042"], ["3003"])                # Manamune can't be bought next to Archangel's Staff ...
+    assert can_add(st, ["3042"], ["3040"]) and can_add(st, ["3042"], ["3003", "3040"])   # ... but next to Seraph's
+    assert can_add(st, ["3040"], ["3070"]) and can_add(st, ["3042"], ["3004"])           # its own parts
+    assert can_add(st, ["3040", "3042"], [])
+
+
+def test_the_upgrade_line_names_items_that_can_be_bought(tmp_path):
+    from hexplan.model import Model
+    from hexplan.recommend import plan
+    from hexplan.sources import write_csv, write_json
+    from hexplan.static import StaticData
+
+    sheen = {"3078": "Trinity Force", "3508": "Essence Reaver", "3100": "Lich Bane"}
+    st = StaticData(augments={"1996": {"name": "Upgrade Sheen"}}, items={
+        "3057": {"name": "Sheen", "total": 900, "into": list(sheen), "from": [], "desc": ""},
+        **{i: {"name": n, "total": 3000, "into": [], "from": ["3057"], "desc": ""} for i, n in sheen.items()}})
+    am = tmp_path / "processed" / "arammeta" / "16.24"
+    write_csv(am / "champion_items.csv", [{"champion_id": "81", "kind": "item", "items": i, "pick": p, "lift": 0.01}
+                                          for i, p in (("3078", 0.6), ("3508", 0.3))],
+              ["champion_id", "kind", "items", "pick", "lift"])
+    write_csv(am / "item_groups.csv", [], ["champion_id", "group"])
+    write_json(am / "manifest.json", {})
+
+    def upgrades(owned):
+        lines = plan("81", "1996", st, tmp_path, Model({}, {}), owned=owned)
+        return [ln.split(", in")[0] for ln in lines if "upgrades" in ln]
+
+    assert upgrades([]) == ["- This augment upgrades Sheen: build Trinity Force"]      # not "(or Essence Reaver)"
+    assert upgrades(["3057"]) == upgrades([])
+    assert upgrades(["3508"]) == ["- This augment upgrades Sheen: build Essence Reaver"]    # held: the panel hides it
+    assert upgrades(["3100"]) == []                                                     # neither can be bought
+
+
 def test_item_groups_rank_by_lift_and_flag_a_weaker_popular_build():
     """Ashe in 16.24: the most played build (AP) wins about 6.6 points less than crit, so crit comes first and the
     AP build is named as popular but weaker."""

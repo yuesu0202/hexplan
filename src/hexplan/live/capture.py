@@ -64,6 +64,11 @@ def is_foreground(win: Window) -> bool:
     return ctypes.windll.user32.GetForegroundWindow() == win.hwnd
 
 
+def game_in_front() -> bool:
+    win = game_window()
+    return win is not None and is_foreground(win)
+
+
 class Grabber:
     """mss handles are per thread: create this in the thread that grabs."""
 
