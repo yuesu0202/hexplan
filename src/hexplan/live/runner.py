@@ -42,7 +42,7 @@ STALE_DAYS = 10
 TITLE_BG_MAX = 45       # title_like(): card background median brightness at most this
 TITLE_TEXT_MIN = 150    # ... and its brightest pixels (text) at least this
 FORCE_READ_S = 3.0      # run OCR at least this often anyway, in case title_like() or the check below misses something
-SAME_PIXELS = 30        # titles are read again when any small part of them changed by this much (0-255); an average over
+SAME_PIXELS = 24        # titles are read again when any small part of them changed by this much (0-255); an average over
                         # the whole row misses one new title among four
 RESHOW_S = 2.5          # a click hid the panel but the offer is still up after this long: show it again
 AFTER_PICK_S = 8.0      # how long the "Picked: X" panel with that augment's plan stays up

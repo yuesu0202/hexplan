@@ -242,6 +242,17 @@ def test_status_follows_games_and_stop(tmp_path):
     assert [t for _, t in a.activity][-1].startswith("Game over")
 
 
+def test_a_changed_setting_is_saved_and_reaches_the_running_helper(tmp_path):
+    a = _bare_app(tmp_path)
+    a.ov = type("Ov", (), {"post": lambda self, *m: None})()
+    rec = type("Rec", (), {"locale": "en_us", "set_forced_locale": lambda self, code: None})()
+    a.loop, a.settings, a.settings_path = type("Loop", (), {"rec": rec})(), Settings(), tmp_path / "settings.json"
+    for on in (False, True):
+        a.settings.card_labels = on
+        a.save()
+        assert a.loop.card_labels is on and Settings.load(a.settings_path).card_labels is on
+
+
 def test_paused_loop_does_not_tick():
     import threading
 
