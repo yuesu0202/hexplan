@@ -17,20 +17,40 @@ WEAPON_OF_DESTINY = "3081"
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    """Letters and digits of any language, lower case."""
+    return re.sub(r"[\W_]", "", s.lower())
+
+
+def _by_name(q: str, english: dict[str, str], local: list[dict[str, str]]) -> list[str]:
+    """The ids named `q`, by letters and digits only, else those whose name starts with it. English names win; the
+    client's other languages count together. There one name can mean different things (exact spelling may tell them
+    apart): then no hit, better unknown than the wrong one."""
+    key = _norm(q)
+    if not key:                  # "???" is an augment's name: without letters, only the exact name counts
+        return list(dict.fromkeys(i for t in (english, *local) for i, n in t.items() if n and n == q))
+    for same in (str.__eq__, str.startswith):
+        hits = [i for i, n in english.items() if same(_norm(n or ""), key)]
+        if hits:
+            return hits
+        found = [(i, n) for t in local for i, n in t.items() if same(_norm(n or ""), key)]
+        for hits in ({i for i, _ in found}, {i for i, n in found if n == q}):
+            kinds = {re.sub(r"^the ", "", english.get(i, "").lower()) for i in hits}         # "The Black Cleaver"
+            if hits and (len(kinds) == 1 or len({i[-4:] for i in hits}) == 1):    # 226675: a mode's copy of 6675
+                return list(hits)
+        if found:
+            return []
+    return []
 
 
 def resolve_augment(static: StaticData, query: str, prefer: set[str]) -> str | None:
-    """Id or English name. Arena and Mayhem share some names, so ids with data for this champion win."""
+    """Id or name (English, or as in a Chinese client). Arena and Mayhem share some names, so ids with data for this
+    champion win."""
     q = query.strip()
     if q.isdigit():
         return q
-    hits = [aid for aid, a in static.augments.items() if _norm(a["name"]) == _norm(q)]
-    if not hits:
-        hits = [aid for aid, a in static.augments.items() if _norm(a["name"]).startswith(_norm(q))]
-    preferred = [h for h in hits if h in prefer]
-    pool = preferred or hits
-    return sorted(pool, key=int)[0] if pool else None
+    english = {aid: a["name"] for aid, a in static.augments.items()}
+    hits = _by_name(q, english, list((static.augment_names or {}).values()))
+    return min([h for h in hits if h in prefer] or hits, key=int, default=None)
 
 
 def upgrade_items(static: StaticData, augment_id: str) -> tuple[str, list[str]]:
@@ -335,9 +355,9 @@ def resolve_item(static: StaticData, query: str) -> str | None:
     q = query.strip()
     if q.isdigit():
         return q if q in static.items else None
-    hits = [iid for iid, it in static.items.items() if _norm(it["name"]) == _norm(q) and it.get("purchasable")]
-    hits = hits or [iid for iid, it in static.items.items() if _norm(it["name"]).startswith(_norm(q))
-                    and it.get("purchasable")]
+    shop = {iid: it["name"] for iid, it in static.items.items() if it.get("purchasable")}
+    local = [{iid: n for iid, n in names.items() if iid in shop} for names in (static.item_names or {}).values()]
+    hits = _by_name(q, shop, local)
     return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
 
 
@@ -387,16 +407,17 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
     offered, held_ids, item_ids = [], [], {}
     for q in offered_q:
         aid = resolve_augment(static, q, have)
-        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r})"))
+        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r}, or a name of several: use the id)"))
     for q in held or []:
         aid = resolve_augment(static, q, have)
-        (held_ids.append(aid) if aid else lines.append(f"(unknown held augment {q!r})"))
+        (held_ids.append(aid) if aid else
+         lines.append(f"(unknown held augment {q!r}, or a name of several: use the id)"))
     for q in items or []:
         iid = resolve_item(static, q)
         if iid:
             item_ids[iid] = 1.0
         else:
-            lines.append(f"(unknown item {q!r})")
+            lines.append(f"(unknown item {q!r}, or a name of several: use the id)")
     feats, cfg = _context(cid, model, static, am)
     planned = (F.planned_build(item_ids, feats.cat.usual_items.get(cid, {})) if feats and item_ids else None)
     combos = [c for c in load_combos(latest_dir(data_root / "processed" / "arammayhem")) if c["champion_id"] == cid]
