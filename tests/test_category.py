@@ -333,3 +333,27 @@ def test_item_groups_rank_by_lift_and_flag_a_weaker_popular_build():
         "热门但胜率较低（AP）：Malignance + Mandate，不建议"
     groups["ap"][0]["group_lift"] = 0.04                              # close to the best: no warning
     assert not any(ln.startswith("Popular") for ln in item_lines(groups, st))
+
+
+def test_the_live_helper_loads_the_features_once_for_all_champions(monkeypatch, tmp_path):
+    pytest.importorskip("rapidfuzz")
+    from hexplan import category
+    from hexplan.live.engine import Recommender
+    from hexplan.sources import write_json
+
+    s, m, cat = make_static(), make_model(), make_cat()
+    loads = []
+    monkeypatch.setattr(category.CategoryData, "load", classmethod(lambda cls, am: loads.append(am) or cat))
+    write_json(tmp_path / "category.json", {"beta": {k: 0.5 for k in category.PREDICTORS}, "k": 100.0, "name": "x",
+                                            "tested_against": "y"})
+    rec = Recommender.__new__(Recommender)
+    rec.static, rec.model, rec.am, rec._ctx = s, m, tmp_path, {}
+    for cid in ("0", "1", "2", "1"):
+        rec.prepare(cid)
+    assert len(loads) == 1 and rec._ctx["0"][0] is rec._ctx["2"][0]
+    alone = make_model()                                     # and the prior is the one a fresh start gives
+    fresh = Recommender.__new__(Recommender)
+    fresh.static, fresh.model, fresh.am, fresh._ctx = s, alone, tmp_path, {}
+    fresh.prepare("2")
+    mine = {k: v for k, v in m.prior.items() if k[0] == "2"}
+    assert mine and mine == alone.prior

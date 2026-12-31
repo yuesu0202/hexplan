@@ -155,7 +155,8 @@ class Recommender:
     # --- recommendation ---
     def prepare(self, cid: str) -> None:
         if cid and cid not in self._ctx:
-            self._ctx[cid] = R._context(cid, self.model, self.static, self.am)
+            feats = next((f for f, _ in self._ctx.values()), None)       # the same for every champion
+            self._ctx[cid] = R._context(cid, self.model, self.static, self.am, feats)
 
     def _held_combos(self, cid: str, aid: str, held: list[str]) -> list[dict]:
         """Curated combos (arammayhem.com, editorial) that this augment completes with ones already held."""

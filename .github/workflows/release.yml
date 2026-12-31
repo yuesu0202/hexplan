@@ -18,14 +18,20 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --extra live --extra build --extra dev
+      - name: Release notes from CHANGELOG.md (stops if the tag is not the code's version)
+        id: notes
+        shell: bash
+        run: |
+          uv run python packaging/release_notes.py "${GITHUB_REF_NAME}" > notes.md
+          # anything but numbers after the v (v0.6.0-beta.1, v0.6.0rc1) is a pre-release
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9.]+$ ]]; then pre=false; else pre=true; fi
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
       - run: uv run pytest -q
       - run: uv run python packaging/build.py
-      - name: Release notes from CHANGELOG.md
-        shell: bash
-        run: uv run python packaging/release_notes.py "${GITHUB_REF_NAME}" > notes.md
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
           draft: true
+          prerelease: ${{ steps.notes.outputs.prerelease }}
           name: hexplan ${{ github.ref_name }}
           body_path: notes.md
           files: dist/hexplan-*-win64.zip
