@@ -65,6 +65,8 @@ Ashe · Items
 · Enemy damage mostly physical (4 of 5): armor, not magic resist (Death's Dance or Plated Steelcaps)
 ```
 
+An item you already hold is not suggested again; the rest of the build moves up.
+
 The enemy lines are rules worked out from the enemies' champions and the items they hold:
 - armor or magic resist, depending on the enemy team's damage (when the build shown already has an item of the other
   kind, the build stays and the line is about your other items);

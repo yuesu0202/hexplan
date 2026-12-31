@@ -163,6 +163,12 @@ otherwise make Ashe look like an AP champion.
 Item panel in the live helper: ARAM allows buying only at the start and while dead, which the feed shows
 (`gameTime`, `isDead`). The panel is up for the first 60 s, while dead, and 12 s after respawning. An augment
 offer or the after-pick panel takes its place. Nothing reads the shop screen.
+Held items (2026-12-31): no line names an item to buy that you hold, and every panel is redrawn when your items change.
+Items are compared by name, because Data Dragon lists one item under several ids (one per mode) and Mayhem mixes them;
+Archangel's Staff counts as Seraph's Embrace, and upgraded boots as the boots they came from. When a build has nothing
+left to add, the best items of the champion's other builds follow, else its usual items, if they win more than average
+and suit the held ones. With six finished items there is no item line, and upgrade and quest lines say that the slots
+are full; the enemy lines stay, as ideas for a swap.
 
 Live helper (2026-12-28). Nothing is typed during a game:
 - Cards: screen pixels of the three title boxes, read with RapidOCR (recognition only, about 10 ms per card),

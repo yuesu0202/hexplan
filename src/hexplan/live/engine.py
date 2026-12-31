@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import recommend as R
 from . import i18n, icons
 from .match import normalize, split_ids
+from ..item_groups import held_names, is_held
 from ..model import Model, score_offers
 from ..show import latest_dir
 from ..sources import read_json
@@ -180,13 +181,16 @@ class Recommender:
                                  enemies=enemies)
                 if not ln.startswith("- Not in public data")]
 
-    def _panel_plan(self, lines: list[str], **kw) -> dict:
-        """The panel's plan lines in its language, and for each line the items it names (for their pictures). The
-        items are found while the names are still English, so the match does not depend on the translation."""
+    def _panel_plan(self, lines: list[str], owned: list[str] | None = None, **kw) -> dict:
+        """The panel's plan lines in its language, and for each line the items it names (for their pictures: what to
+        look for in the shop, so not the ones held). The items are found while the names are still English, so the
+        match does not depend on the translation."""
+        have = held_names(self.static, owned or [])
         text, pics = [], []
-        for ln in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
-            ln = i18n.plan_line(ln, self.lang, self.augment_by_english, self.champion_by_english)
-            pics.append(icons.find_items(ln, getattr(self, "item_ids", {})))
+        for plain in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
+            ln = i18n.plan_line(plain, self.lang, self.augment_by_english, self.champion_by_english)
+            pics.append([i for i in icons.find_items(ln, getattr(self, "item_ids", {}))
+                         if not is_held(self.static, i, have) and "slots are full" not in plain])
             text.append(self.localize(ln))
         return {"panel_plan": text, "panel_icons": pics, "icon_dir": str(getattr(self, "icon_dir", ""))}
 
@@ -203,7 +207,7 @@ class Recommender:
         feats, _ = self._ctx[cid]
         lines = self._plan_lines(cid, aid, items, feats, enemies)
         return {"after_pick": True, "lang": self.lang, "champion": self.champion_display(cid),
-                "picked": self.display_name(aid), **self._panel_plan(lines, matchup=True, limit=6)}
+                "picked": self.display_name(aid), **self._panel_plan(lines, items, matchup=True, limit=6)}
 
     def shop(self, cid: str | None, items: list[str] | None = None, held: list[str] | None = None,
              enemies=None) -> dict | None:
@@ -222,9 +226,9 @@ class Recommender:
         for h in held:
             for ln in self._plan_lines(cid, h, items, feats):
                 plain = not ln.startswith(i18n.OTHER_HEADS)
-                built = any(self.static.item_name(i) in ln for i in items or [])
-                plain = plain and "only take it if" not in ln      # advice for choosing; it is taken now
-                if plain and not built and ln not in links:
+                # built already or no room for it, or advice for choosing: it is taken now
+                plain = plain and not any(x in ln for x in (": you have ", "slots are full", "only take it if"))
+                if plain and ln not in links:
                     links.append(ln)
         base = [ln[2:] if ln.startswith("- ") else ln
                 for ln in R.plan(cid, "", self.static, self.data_root, self.model, owned=items, aug=tags or None,
@@ -234,7 +238,7 @@ class Recommender:
         text, url = self._credit(cid)
         return {"shop": True, "lang": self.lang, "champion": self.champion_display(cid),
                 "plan": [self.localize(ln) for ln in lines],
-                **self._panel_plan(lines, matchup=True, skills=False, limit=6),
+                **self._panel_plan(lines, items, matchup=True, skills=False, limit=6),
                 "credit_text": text, "credit_url": url}
 
     def recommend(self, cid: str | None, offered: list[str | None], rnd: int | None,
@@ -291,7 +295,7 @@ class Recommender:
         if out["pick"]:
             lines = self._plan_lines(cid, out["pick"], items, feats, enemies)
             out["plan"] = [self.localize(ln) for ln in lines]
-            out.update(self._panel_plan(lines))
+            out.update(self._panel_plan(lines, items))
         out["credit_text"], out["credit_url"] = self._credit(cid)
         return out
 
