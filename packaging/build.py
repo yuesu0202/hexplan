@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from hexplan import __version__  # noqa: E402
 from hexplan.live.icon import save_ico  # noqa: E402
+from hexplan.update import parse_version  # noqa: E402
 
 
 def main() -> int:
@@ -28,8 +29,7 @@ def main() -> int:
     ico = build / "hexplan.ico"
     save_ico(ico)
     version_file = build / "version.txt"
-    v = (__version__.split(".") + ["0", "0", "0"])[:4]
-    version_file.write_text(VERSION_INFO.format(v=", ".join(v), s=__version__), encoding="utf-8")
+    version_file.write_text(version_info(__version__), encoding="utf-8")
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "hexplan",
            "--icon", str(ico), "--version-file", str(version_file),
            "--paths", str(ROOT / "src"),
@@ -77,6 +77,13 @@ VERSION_INFO = """VSVersionInfo(
   ]
 )
 """
+
+
+def version_info(version: str) -> str:
+    """The exe's version file. Windows wants four plain numbers; a suffix (0.6.0-beta.1) is only in the text fields."""
+    numbers = [str(n) for n in (*parse_version(version), 0, 0, 0, 0)][:4]
+    return VERSION_INFO.format(v=", ".join(numbers), s=version)
+
 
 if __name__ == "__main__":
     sys.exit(main())

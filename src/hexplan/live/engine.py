@@ -299,6 +299,9 @@ def _reason(out: dict, res: dict, lg: str = i18n.EN, combo_text=None) -> str:
     best, tie, pick = out["best"], out["tie_break"], out["pick"]
     if not best:
         return i18n.t("no_data", lg)
+    scored = [c for c in out["cards"] if c.get("score") is not None]
+    if cards[best].get("tier") == "weak" and len(scored) < len(out["cards"]):       # neither "best" nor "all" is known
+        return i18n.t("only_weak" if len(scored) == 1 else "tie_weak" if res.get("ties") else "best_weak", lg)
     if "consider a reroll" in res["advice"]:
         return i18n.t("reroll", lg)
     # only combos the curators did not mark as a trap or a bug count as a reason to pick

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .sources import read_csv, read_json
@@ -29,12 +30,16 @@ def latest_dir(root: Path) -> Path | None:
 
 
 def find_champion(static: StaticData, query: str) -> str | None:
-    q = query.strip().lower().replace(" ", "").replace("'", "")
-    if q.isdigit() and q in static.champions:
-        return q
-    for cid, name in static.champions.items():
-        if name.lower().replace(" ", "").replace("'", "") == q:
-            return cid
+    """Id or name: English (also Data Dragon's short one: Nunu, MonkeyKing), or as in a Chinese client."""
+    key = lambda s: re.sub(r"[\W_]", "", (s or "").lower())
+    q = key(query)
+    if not q or q in static.champions:
+        return q or None
+    short = {cid: info.get("ddragon_id") for cid, info in (static.champion_info or {}).items()}
+    for table in (static.champions, short, *(static.champion_names or {}).values()):
+        for cid, name in table.items():
+            if key(name) == q:
+                return cid
     return None
 
 

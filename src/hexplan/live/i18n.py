@@ -50,6 +50,13 @@ S = {
     "best_round": {EN: "Best for this champion in this round.", HANS: "本轮这名英雄的最佳选择。",
                    HANT: "本輪這名英雄的最佳選擇。"},
     "best": {EN: "Best for this champion.", HANS: "这名英雄的最佳选择。", HANT: "這名英雄的最佳選擇。"},
+    "best_weak": {EN: "Weak on this champion, but the best of the cards with a score.",
+                  HANS: "这名英雄用它偏弱，但在有评分的卡片中最好。", HANT: "這名英雄用它偏弱，但在有評分的卡片中最好。"},
+    "tie_weak": {EN: "Weak on this champion, like the other cards with a score; near tie, this one fits better.",
+                 HANS: "有评分的卡片在这名英雄上都偏弱；很接近，这个更合适。",
+                 HANT: "有評分的卡片在這名英雄上都偏弱；很接近，這個更合適。"},
+    "only_weak": {EN: "Weak on this champion; there is no score for the other cards.",
+                  HANS: "这名英雄用它偏弱；其他卡片没有评分。", HANT: "這名英雄用它偏弱；其他卡片沒有評分。"},
     "no_score": {EN: "Couldn't score this offer (see data/live/errors.log).",
                  HANS: "无法评分（见 data/live/errors.log）。", HANT: "無法評分（見 data/live/errors.log）。"},
     "picked": {EN: "Picked: {name}", HANS: "已选：{name}", HANT: "已選：{name}"},
@@ -98,10 +105,12 @@ ARCHETYPE = {
 
 PLAN = {
     "items_aug": {HANS: "配合此海克斯（{g}）：{core}，然后 {opts}", HANT: "配合此海克斯（{g}）：{core}，然後 {opts}"},
+    "items_aug_only": {HANS: "配合此海克斯（{g}）：{core}", HANT: "配合此海克斯（{g}）：{core}"},
     "next_aug": {HANS: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}",
                  HANT: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}"},
     "upgrade_build": {HANS: "这个海克斯会强化{what}：出{item}。", HANT: "這個海克斯會強化{what}：出{item}。"},
     "items": {HANS: "出装（{g}）：{core}，然后 {opts}", HANT: "出裝（{g}）：{core}，然後 {opts}"},
+    "items_only": {HANS: "出装（{g}）：{core}", HANT: "出裝（{g}）：{core}"},
     "next": {HANS: "下一件（{g}，已有 {core}）：{opts}", HANT: "下一件（{g}，已有 {core}）：{opts}"},
     "finish": {HANS: "补完核心（{g}）：{core}", HANT: "補完核心（{g}）：{core}"},
     "finish_then": {HANS: "补完核心（{g}）：{core}，然后 {opts}", HANT: "補完核心（{g}）：{core}，然後 {opts}"},
@@ -198,12 +207,18 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Items for this augment \((.+?)\): (.+?), then (.+)", line)
     if m:
         return P("items_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Items for this augment \((.+?)\): (.+)", line)
+    if m:
+        return P("items_aug_only", g=archetype(m[1], lg), core=m[2])
     m = re.fullmatch(r"Next item for this augment \((.+?), you have (.+?)\): (.+)", line)
     if m:
         return P("next_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
     m = re.fullmatch(r"Items \((.+?)\): (.+?), then (.+)", line)
     if m:
         return P("items", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
+    m = re.fullmatch(r"Items \((.+?)\): (.+)", line)
+    if m:
+        return P("items_only", g=archetype(m[1], lg), core=m[2])
     m = re.fullmatch(r"Next item \((.+?), you have (.+?)\): (.+)", line)
     if m:
         return P("next", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))

@@ -6,6 +6,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .item_groups import can_add
 from .model import Model, score_offers
 from .show import latest_dir
 from .sources import read_csv, read_json
@@ -16,20 +17,40 @@ WEAPON_OF_DESTINY = "3081"
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    """Letters and digits of any language, lower case."""
+    return re.sub(r"[\W_]", "", s.lower())
+
+
+def _by_name(q: str, english: dict[str, str], local: list[dict[str, str]]) -> list[str]:
+    """The ids named `q`, by letters and digits only, else those whose name starts with it. English names win; the
+    client's other languages count together. There one name can mean different things (exact spelling may tell them
+    apart): then no hit, better unknown than the wrong one."""
+    key = _norm(q)
+    if not key:                  # "???" is an augment's name: without letters, only the exact name counts
+        return list(dict.fromkeys(i for t in (english, *local) for i, n in t.items() if n and n == q))
+    for same in (str.__eq__, str.startswith):
+        hits = [i for i, n in english.items() if same(_norm(n or ""), key)]
+        if hits:
+            return hits
+        found = [(i, n) for t in local for i, n in t.items() if same(_norm(n or ""), key)]
+        for hits in ({i for i, _ in found}, {i for i, n in found if n == q}):
+            kinds = {re.sub(r"^the ", "", english.get(i, "").lower()) for i in hits}         # "The Black Cleaver"
+            if hits and (len(kinds) == 1 or len({i[-4:] for i in hits}) == 1):    # 226675: a mode's copy of 6675
+                return list(hits)
+        if found:
+            return []
+    return []
 
 
 def resolve_augment(static: StaticData, query: str, prefer: set[str]) -> str | None:
-    """Id or English name. Arena and Mayhem share some names, so ids with data for this champion win."""
+    """Id or name (English, or as in a Chinese client). Arena and Mayhem share some names, so ids with data for this
+    champion win."""
     q = query.strip()
     if q.isdigit():
         return q
-    hits = [aid for aid, a in static.augments.items() if _norm(a["name"]) == _norm(q)]
-    if not hits:
-        hits = [aid for aid, a in static.augments.items() if _norm(a["name"]).startswith(_norm(q))]
-    preferred = [h for h in hits if h in prefer]
-    pool = preferred or hits
-    return sorted(pool, key=int)[0] if pool else None
+    english = {aid: a["name"] for aid, a in static.augments.items()}
+    hits = _by_name(q, english, list((static.augment_names or {}).values()))
+    return min([h for h in hits if h in prefer] or hits, key=int, default=None)
 
 
 def upgrade_items(static: StaticData, augment_id: str) -> tuple[str, list[str]]:
@@ -76,13 +97,20 @@ def quest_items(static: StaticData, augment_id: str) -> list[str]:
     return [iid for _, iid in sorted(hits)]
 
 
-def _next_options(rows: list[dict], owned: set[str], k: int = 2, skip: set[str] | None = None) -> list[dict]:
-    """The group's next-item options not yet owned (nor in `skip`), best lower confidence bound first
-    (well-sampled ones only, unless none are)."""
-    rows = [o for o in rows if o["option_item"] not in owned and o["option_item"] not in (skip or ())]
+def _next_options(static: StaticData, rows: list[dict], owned: set[str], skip: set[str] | None = None) -> list[dict]:
+    """The group's next-item options that can be bought next to the `owned` items (and are not in `skip`), best lower
+    confidence bound first (well-sampled ones only, unless none are)."""
+    rows = [o for o in rows if o["option_item"] not in owned and o["option_item"] not in (skip or ())
+            and can_add(static, [o["option_item"]], owned)]
     solid = [o for o in rows if float(o["option_games"] or 0) >= 1000]
     lcb = lambda o: float(o["option_lcb"]) if o["option_lcb"] not in ("", None) else -1.0   # 0.0 is a value
-    return sorted(solid or rows, key=lambda o: -lcb(o))[:k]
+    return sorted(solid or rows, key=lambda o: -lcb(o))
+
+
+def _two(static: StaticData, options: list[dict]) -> list[dict]:
+    """The first option and the next one that doesn't exclude it."""
+    return options[:1] + [o for o in options[1:]
+                          if can_add(static, [o["option_item"]], [options[0]["option_item"]])][:1]
 
 
 # Tags that decide a build. Health, sustain, crowd control, haste etc. come with almost every build, so they would
@@ -153,40 +181,51 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
     have = set(owned or [])
     build_tags = set(aug or {}) & BUILD_TAGS
     fits_aug = lambda o: bool(build_tags & set(F.item_profile(static, o["option_item"])))
+    core_of = lambda rows: [i for i in rows[0]["core"].split("+") if i]
+
+    def then(rows: list[dict], items: set[str]) -> str:
+        nxt = _two(static, _next_options(static, rows, items, avoid))
+        return ", then " + " or ".join(pp(o) for o in nxt) if nxt else ""
+
     if have:
+        complete = False
         for rows in ranked:
-            core = [i for i in rows[0]["core"].split("+") if i]
+            core = core_of(rows)
             if core and set(core) <= have:
-                nxt = _next_options(rows, have, k=3, skip=avoid)
+                complete = True
+                nxt = _next_options(static, rows, have, avoid)
                 if nxt:
-                    first = next((o for o in nxt if fits_aug(o)), None)
+                    first = next((o for o in nxt[:3] if fits_aug(o)), None)
                     if first is not None and first is not nxt[0]:
-                        rest = [o for o in nxt if o is not first][:1]
+                        nxt = _two(static, [first] + [o for o in nxt if o is not first])
                         return [f"Next item for this augment ({rows[0]['group_name']}, you have "
-                                f"{' + '.join(name(i) for i in core)}): " + " or ".join(pp(o) for o in [first] + rest)]
+                                f"{' + '.join(name(i) for i in core)}): " + " or ".join(pp(o) for o in nxt)]
                     return [f"Next item ({rows[0]['group_name']}, you have {' + '.join(name(i) for i in core)}): "
-                            + " or ".join(pp(o) for o in nxt[:2])]
+                            + " or ".join(pp(o) for o in _two(static, nxt))]
         for rows in ranked:
-            core = [i for i in rows[0]["core"].split("+") if i]
+            core = core_of(rows)
             missing = [i for i in core if i not in have]
-            if core and len(missing) < len(core):
-                nxt = _next_options(rows, have | set(core), skip=avoid)
+            if missing and len(missing) < len(core) and can_add(static, missing, have):
                 return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
-                        + (", then " + " or ".join(pp(o) for o in nxt) if nxt else "")]
+                        + then(rows, have | set(core))]
+        if complete:                       # built, and nothing in the data to add to it
+            return []
+        groups = {k: rows for k, rows in groups.items() if can_add(static, core_of(rows), have)}
+        ranked = ranked_groups(groups)
     lines = []
     key = augment_group(groups, static, aug)
     if key:
         g = groups[key][0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
-        lines.append(f"Items for this augment ({g['group_name']}): {core}, then "
-                     + " or ".join(pp(o) for o in _next_options(groups[key], set(), skip=avoid)))
+        lines.append(f"Items for this augment ({g['group_name']}): {core}"
+                     + then(groups[key], have | set(core_of(groups[key]))))
         ranked = [rs for rs in ranked if rs is not groups[key]]
     shown = ranked[:2 - len(lines)]
     for rows in shown:
         g = rows[0]
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
-        lines.append(f"Items ({g['group_name']}): {core}, then "
-                     + " or ".join(pp(o) for o in _next_options(rows, set(), skip=avoid)))
+        lines.append(f"Items ({g['group_name']}): {core}"
+                     + then(rows, have | set(core_of(rows))))
     popular = max(groups.values(), key=lambda rs: _f(rs[0]["group_games"])) if groups else None
     if shown and popular is not None and popular not in shown and (key is None or popular is not groups[key]):
         gap = _f(shown[0][0].get("group_lift")) - _f(popular[0].get("group_lift"))
@@ -267,14 +306,16 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
     if ups:
         rows = sorted((r for r in items if r["kind"] == "item" and r["items"] in ups),
                       key=lambda r: -float(r["pick"] or 0))
+        fits = [r for r in rows if r["items"] in (owned or []) or can_add(static, [r["items"]], owned or [])]
         what = static.item_name(ups[0]) if len(ups) == 1 else label
-        if rows:
-            r = rows[0]
-            alt = f" (or {static.item_name(rows[1]['items'])})" if len(rows) > 1 else ""
+        if fits:
+            r = fits[0]
+            other = next((o["items"] for o in fits[1:] if can_add(static, [o["items"]], [r["items"]])), None)
+            alt = f" (or {static.item_name(other)})" if other else ""
             lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}, in "
                          f"{float(r['pick']) * 100:.0f}% of this champion's games, lift "
                          f"{float(r['lift']) * 100:+.1f} pp.")
-        else:
+        elif not rows:
             lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items "
                          f"({', '.join(static.item_name(i) for i in ups[:3])}): only take it if you plan to "
                          "build it.")
@@ -314,9 +355,9 @@ def resolve_item(static: StaticData, query: str) -> str | None:
     q = query.strip()
     if q.isdigit():
         return q if q in static.items else None
-    hits = [iid for iid, it in static.items.items() if _norm(it["name"]) == _norm(q) and it.get("purchasable")]
-    hits = hits or [iid for iid, it in static.items.items() if _norm(it["name"]).startswith(_norm(q))
-                    and it.get("purchasable")]
+    shop = {iid: it["name"] for iid, it in static.items.items() if it.get("purchasable")}
+    local = [{iid: n for iid, n in names.items() if iid in shop} for names in (static.item_names or {}).values()]
+    hits = _by_name(q, shop, local)
     return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
 
 
@@ -366,16 +407,17 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
     offered, held_ids, item_ids = [], [], {}
     for q in offered_q:
         aid = resolve_augment(static, q, have)
-        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r})"))
+        (offered.append(aid) if aid else lines.append(f"(unknown augment {q!r}, or a name of several: use the id)"))
     for q in held or []:
         aid = resolve_augment(static, q, have)
-        (held_ids.append(aid) if aid else lines.append(f"(unknown held augment {q!r})"))
+        (held_ids.append(aid) if aid else
+         lines.append(f"(unknown held augment {q!r}, or a name of several: use the id)"))
     for q in items or []:
         iid = resolve_item(static, q)
         if iid:
             item_ids[iid] = 1.0
         else:
-            lines.append(f"(unknown item {q!r})")
+            lines.append(f"(unknown item {q!r}, or a name of several: use the id)")
     feats, cfg = _context(cid, model, static, am)
     planned = (F.planned_build(item_ids, feats.cat.usual_items.get(cid, {})) if feats and item_ids else None)
     combos = [c for c in load_combos(latest_dir(data_root / "processed" / "arammayhem")) if c["champion_id"] == cid]
