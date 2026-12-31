@@ -20,6 +20,7 @@ ST = StaticData(items={
     "5": _it("120 Ability Power 40% Magic Penetration", **AP),
     "6": _it("400 Health 60 Armor", FlatHPPoolMod=400, FlatArmorMod=60),
     "7": _it("400 Health 60 Magic Resist", FlatHPPoolMod=400, FlatSpellBlockMod=60),
+    "9": _it("45 Ability Power 10% Heal and Shield Power", **AP),
     "8": _it("35 Attack Damage 35% Armor Penetration", **AD),
 })
 MARKSMAN, ASSASSIN, MAGE, TANK = ["1", "2"], ["3"], ["4", "5"], ["6", "7"]
@@ -59,6 +60,8 @@ def test_what_a_build_uses():
     assert {"armor", "mr"} <= used(["6"]) and "health" not in used(ASSASSIN)    # "below 5% Health" is no stat
     assert "crit" not in used(["1", "3", "8"])                                  # one item of three is no crit build
     assert "mr" not in used(TANK, 0.8) and "armor" not in used(TANK, 0.2)       # by the enemy team's damage
+    assert not {"lethality", "armor_pen_pct"} & used(["6", "7", "8"])           # a tank with one damage item
+    assert "magic_pen" not in used(["9"]) and {"ap", "heal_shield"} <= used(["9"])
     assert "armor" not in used(["8"]) and used([]) == set()                     # Armor Penetration is not Armor
 
 
@@ -88,6 +91,7 @@ def test_silver_and_gold_share_titles_so_both_must_agree():
 
 def test_unreadable_or_impossible_choices_get_no_answer():
     assert S.pick(["Ability Power Shard", "?"], used(MAGE)) is None
+    assert S.pick(["Ability Power Shard", None], used(MAGE)) is None
     assert S.pick(["Ability Power Shard"], used(MAGE)) is None
     assert S.pick(["Ability Power Shard", "Tenacity Shard"], used(MAGE)) is None        # no tier has both
 

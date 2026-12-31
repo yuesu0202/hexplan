@@ -86,14 +86,14 @@ USED = 1 / 2            # the build uses a stat when at least this share of its 
 CRIT_CAP, ATTACK_SPEED_CAP = 100.0, 3.0      # percent; attacks per second (3.003 in game)
 
 
-def _plain(title: str) -> str:
-    return re.sub(r"\s+", "", title).casefold()
+def _plain(title: str | None) -> str:
+    return re.sub(r"\s+", "", title or "").casefold()
 
 
 _BY_TITLE = {_plain(t): shard for shard, titles in TITLES.items() for t in titles}
 
 
-def shard_of(title: str) -> str | None:
+def shard_of(title: str | None) -> str | None:
     """The shard with exactly this title. One wrong character can be another shard (攻擊碎片 / 物理攻擊碎片), so
     nothing else counts."""
     return _BY_TITLE.get(_plain(title))
@@ -109,14 +109,16 @@ def _gives(desc: str) -> set[str]:
 
 def used_stats(static: StaticData, items: list[str], physical_share: float | None = None) -> set[str]:
     """The stats that help this build. items: the finished items held, or the build's. Penetration goes by damage
-    type. Both resists count for a tank and for nobody else, except the one that mostly misses the enemies' damage."""
+    type, not for tanks and healers. Both resists count for a tank and for nobody else, except the one that mostly
+    misses the enemies' damage."""
     items = _finished(static, items)
     if not items:
         return set()
     gives = [_gives((static.items.get(i) or {}).get("desc") or "") for i in items]
     used = {s for s in _NAMES.values() if sum(s in g for g in gives) / len(items) >= USED}
     kind, tank = _my_kind(static, dict.fromkeys(items, 1.0))
-    used |= {"ad": {"lethality", "armor_pen_pct"}, "ap": {"magic_pen", "magic_pen_pct"}}.get(kind or "", set())
+    if not tank and "heal_shield" not in used:
+        used |= {"ad": {"lethality", "armor_pen_pct"}, "ap": {"magic_pen", "magic_pen_pct"}}.get(kind or "", set())
     used -= {"ad": {"ap"}, "ap": {"ad"}}.get(kind or "", set())
     if "crit" in used:
         used.add("crit_damage")
