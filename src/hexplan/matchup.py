@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .item_groups import can_add
 from .static import StaticData, is_core_item
 
 AD_STAT, AP_STAT = "FlatPhysicalDamageMod", "FlatMagicDamageMod"
@@ -143,14 +144,22 @@ def _my_kind(static: StaticData, usual: dict[str, float]) -> tuple[str | None, b
 def _candidates(static: StaticData, test, kind: str | None, usual: dict[str, float], owned: set[str],
                 k: int = 2, seen: set[str] | None = None) -> list[str]:
     """Items passing `test`: the champion's usual ones first (most played first), else finished items giving its
-    damage type that appear in Mayhem data at all (`seen`; Data Dragon also lists Arena-only items)."""
+    damage type that appear in Mayhem data at all (`seen`; Data Dragon also lists Arena-only items). Only items
+    that can be held together, and next to the owned ones."""
+    def first(items: list[str]) -> list[str]:
+        out: list[str] = []
+        for i in items:
+            if len(out) < k and can_add(static, [i], owned) and can_add(static, [i], out):
+                out.append(i)
+        return out
+
     mine = [i for i in sorted(usual, key=lambda i: -usual[i]) if i not in owned and test(i)]
     if mine:
-        return mine[:k]
+        return first(mine)               # may be none: better no line than an item the champion never builds
     stat = {"ad": AD_STAT, "ap": AP_STAT}.get(kind or "")
     pool = [i for i, it in static.items.items() if len(i) <= 4 and is_core_item(it) and i not in owned and test(i)
             and (stat is None or _stats(static, i).get(stat)) and (seen is None or i in seen)]
-    return sorted(pool, key=lambda i: -static.items[i]["total"])[:k] if pool else []
+    return first(sorted(pool, key=lambda i: -static.items[i]["total"])[:k])
 
 
 def _defense(static: StaticData, stat: str, kind: str | None, tank_me: bool, usual: dict[str, float],
