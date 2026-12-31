@@ -494,3 +494,34 @@ def test_language_setting_and_client_language_are_kept_apart():
     r.client_locale, r.forced_locale, r.locale = "zh_my", None, "zh_my"
     assert r.set_forced_locale("en_us") == "en_us"           # the setting wins
     assert r.set_forced_locale(None) == "zh_my"              # Auto: back to the client's language
+
+
+def test_stop_in_one_game_and_start_in_a_later_one(tmp_path):
+    clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
+    feed, start = Feed(clock), {"at": 0.0}
+    answer = feed.fetch
+
+    def fetch():
+        d = answer()
+        d["gameData"]["gameTime"] = clock.t - start["at"]
+        return d
+
+    feed.fetch = fetch
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    echo=lambda s: None, feed=feed, grabber=screen, window_fn=lambda: WIN,
+                    foreground_fn=lambda w: True, mouse=mouse, clock=clock)
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 2)
+    mouse.click_card(1)
+    _run(loop, clock, 2.8)
+    screen.offer = None
+    _run(loop, clock, 10)
+    assert loop.session.held == ["2"]
+    clock.t = 400.0                                            # stopped and started again in the same game
+    _run(loop, clock, 405)
+    assert loop.session.held == ["2"]
+    clock.t, start["at"] = 2000.0, 1000.0                      # stopped; the next game is already at 1000 s
+    _run(loop, clock, 2005)
+    assert loop.session.held == [] and loop.session.joined_late
+    events = [json.loads(l)["event"] for l in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events.count("game_start") == 2
