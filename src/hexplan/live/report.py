@@ -17,13 +17,15 @@ def games(log_path: Path) -> list[dict]:
     out: list[dict] = []
     cur = None
     try:
-        lines = log_path.read_text(encoding="utf-8").splitlines()
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return out
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(e, dict):
             continue
         kind = e.get("event")
         if kind == "game_start":

@@ -47,6 +47,17 @@ def test_measured_layout_round_trip(tmp_path):
     assert L.load(tmp_path / "missing.json") == L.DEFAULT
 
 
+def test_broken_layout_and_log_lines_are_skipped(tmp_path):
+    from hexplan.live.report import games
+
+    p = tmp_path / "layout.json"
+    for broken in ('{"spacing": null, "half_width": null, "y0": null, "y1": null}', "[]", '{"spacing": 0.3'):
+        p.write_text(broken, encoding="utf-8")
+        assert L.load(p) == L.DEFAULT
+    p.write_bytes('null\n5\n{"event": "game_start", "champion_id": "22"}\n{"reads": "钝'.encode()[:-1])
+    assert [g["champion_id"] for g in games(p)] == ["22"]
+
+
 def test_measured_layout_rejects_uneven_rows():
     assert L.from_text_boxes([(100, 400, 200, 440), (500, 400, 600, 440), (1400, 400, 1500, 440)], 1920, 1080) is None
     assert L.from_text_boxes([(100, 400, 200, 440), (150, 400, 250, 440)], 1920, 1080) is None

@@ -15,9 +15,15 @@ def _version_key(name: str):
 
 
 def latest_dir(root: Path) -> Path | None:
-    """Newest patch ('16.24' > '16.3') or date folder that has a manifest."""
-    dirs = [p for p in root.glob("*") if (p / "manifest.json").is_file()] if root.is_dir() else []
-    return max(dirs, key=lambda p: _version_key(p.name)) if dirs else None
+    """Newest patch ('16.24' > '16.3') or date folder that has a readable manifest."""
+    def readable(p: Path) -> bool:
+        try:
+            return isinstance(read_json(p / "manifest.json"), dict)
+        except (OSError, ValueError):
+            return False
+
+    dirs = sorted(root.glob("*"), key=lambda p: _version_key(p.name), reverse=True) if root.is_dir() else []
+    return next((p for p in dirs if readable(p)), None)
 
 
 def find_champion(static: StaticData, query: str) -> str | None:
