@@ -204,9 +204,10 @@ def set_autostart(on: bool) -> None:
 def has_statistics(data_root: Path) -> bool:
     """Enough to play with: the game data and one processed arammeta patch (even without the analysis)."""
     from ..show import latest_dir
+    from ..static import load_static
 
     processed = latest_dir(data_root / "processed" / "arammeta")
-    return processed is not None and (data_root / "static" / "static.json").is_file()
+    return processed is not None and load_static(data_root / "static") is not None
 
 
 class App:

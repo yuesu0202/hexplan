@@ -519,9 +519,10 @@ def update_reason(data_root: Path, latest_version: str | None = None) -> str | N
     game patch on Data Dragon than the statistics' patch, or older than STALE_DAYS."""
     from ..show import latest_dir
     from ..sources import read_json
+    from ..static import load_static
 
     am = latest_dir(data_root / "processed" / "arammeta")
-    if am is None or not (data_root / "static" / "static.json").is_file():
+    if am is None or load_static(data_root / "static") is None:
         return "no statistics downloaded yet"
     patch = (read_json(am / "manifest.json") or {}).get("patch", "")
     if latest_version is None:

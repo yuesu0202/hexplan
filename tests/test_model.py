@@ -88,6 +88,10 @@ def test_calibration_file_overrides_k_round(tmp_path):
     assert Model.load(tmp_path).shrink.k_round == 5000
     assert "16.23" in Model.load(tmp_path).shrink.k_round_source
     assert Model.load(tmp_path, calibrated=False).shrink.k_round != 5000
+    default = Model.load(tmp_path, calibrated=False).shrink.k_round
+    for broken in ('{"k_ro', "null"):                                    # the default until it is written again
+        (tmp_path / Model.CALIBRATION).write_text(broken, encoding="utf-8")
+        assert Model.calibration(tmp_path) == {} and Model.load(tmp_path).shrink.k_round == default
 
 
 def test_replication_matches_prediction_when_effects_are_stable(tmp_path):

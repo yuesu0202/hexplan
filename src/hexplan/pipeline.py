@@ -17,7 +17,7 @@ from . import analysis, paths
 from .category import CategoryData, Features, evaluate
 from .model import Model
 from .show import latest_dir
-from .sources import RETRY, arammayhem, arammeta, mark, read_json
+from .sources import RETRY, arammayhem, arammeta, mark, read_json, write_json
 
 CATEGORY_FILE = "category.json"
 
@@ -50,9 +50,9 @@ def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = Non
         sources.append(f"arammeta {man['patch']} ({old_commit[:10]}, {man['games']} games)")
         k_cal = rep["round_deviation"].get("k_round_calibrated")
         if k_cal:
-            (new_dir / Model.CALIBRATION).write_text(json.dumps(
-                {"k_round": k_cal, "old_patch": man["patch"], "old_commit": old_commit,
-                 "observed_r": rep["round_deviation"]["observed_r"]}, indent=1), encoding="utf-8")
+            write_json(new_dir / Model.CALIBRATION, {
+                "k_round": k_cal, "old_patch": man["patch"], "old_commit": old_commit,
+                "observed_r": rep["round_deviation"]["observed_r"]})
         log("replication and round calibration done")
     results["decision_impact"] = analysis.decision_impact(Model.load(new_dir))
     cat = CategoryData.load(new_dir)
@@ -64,7 +64,7 @@ def analyze(data: Path, old_commit: str | None = None, cn_dir: Path | None = Non
         if sim300.get(name, 0) > 0:
             used = {"name": name, "beta": ev["fits"][name]["beta"], "k": ev["fits"][name]["k"],
                     "tested_against": results["old_patch"], "error_removed_at_300_games": sim300[name]}
-            (new_dir / CATEGORY_FILE).write_text(json.dumps(used, indent=1), encoding="utf-8")
+            write_json(new_dir / CATEGORY_FILE, used)
             ev["used"] = used
         results["category"] = ev
         log("category fit done")
@@ -209,9 +209,7 @@ def refresh(data: Path, cn_dir: Path | None = None, out: Path | None = None, ten
              "previous": {"patch": prev[1], "commit": prev[0]} if prev else None,
              "static_version": static.version, "arammayhem_release": am_man["release"] if am_man else None,
              "tencent_date": tc_man["stat_date"] if tc_man else None,
-             "k_round": json.loads((data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION)
-                                   .read_text(encoding="utf-8")).get("k_round")
-             if (data / "processed" / "arammeta" / man["patch"] / Model.CALIBRATION).is_file() else None,
+             "k_round": Model.calibration(data / "processed" / "arammeta" / man["patch"]).get("k_round"),
              "prior": (results.get("category") or {}).get("used", {}).get("name")}
     with open(data / "refresh-log.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")

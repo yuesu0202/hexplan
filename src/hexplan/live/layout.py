@@ -15,6 +15,8 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..sources import write_json
+
 Box = tuple[int, int, int, int]       # x0, y0, x1, y1 in pixels
 
 _REF_AR = 16 / 9
@@ -81,11 +83,12 @@ def from_text_boxes(boxes: list[Box], width: int, height: int, base: Layout = DE
 
 def load(path: Path) -> Layout:
     try:
-        return Layout(**json.loads(path.read_text(encoding="utf-8")))
+        layout = Layout(**json.loads(path.read_text(encoding="utf-8")))
+        layout.boxes(1920, 1080)         # raises if a number is missing
+        return layout
     except (OSError, ValueError, TypeError):
         return DEFAULT
 
 
 def save(layout: Layout, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(layout), indent=1), encoding="utf-8")
+    write_json(path, asdict(layout))

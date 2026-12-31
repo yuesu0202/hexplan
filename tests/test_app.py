@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from hexplan import paths, update
 from hexplan.settings import Settings
 
@@ -18,6 +20,62 @@ def test_settings_round_trip_and_bad_values(tmp_path):
     assert s.language == "auto" and s.opacity == 1.0      # unknown keys ignored, values clamped
     p.write_text("not json", encoding="utf-8")
     assert Settings.load(p) == Settings()
+    for broken in ("null", "[1, 2]", '{"language": ["zh_my"], "opacity": null, "check_updates": "no"}'):
+        p.write_text(broken, encoding="utf-8")
+        assert Settings.load(p) == Settings()
+    p.write_text('{"language": "zh_my", "opacity": "x", "show_numbers": true}', encoding="utf-8")
+    assert Settings.load(p) == Settings(language="zh_my", show_numbers=True)       # the good values stay
+
+
+def test_broken_statistics_are_downloaded_again(tmp_path):
+    from hexplan.live.app import has_statistics
+    from hexplan.live.runner import update_reason
+    from hexplan.show import latest_dir
+    from hexplan.sources import write_json
+
+    static, am = tmp_path / "static" / "static.json", tmp_path / "processed" / "arammeta"
+    write_json(static, {"version": "16.24.1"})
+    write_json(am / "16.24" / "manifest.json", {"patch": "16.24"})
+    assert has_statistics(tmp_path) and update_reason(tmp_path, "16.24.1") is None
+    good = static.read_text(encoding="utf-8")
+    for broken in (good[:8], "", "[]"):
+        static.write_text(broken, encoding="utf-8")
+        assert not has_statistics(tmp_path) and "no statistics" in update_reason(tmp_path, "16.24.1")
+    static.write_text(good, encoding="utf-8")
+    (am / "16.24" / "manifest.json").write_text('{"patch": "16', encoding="utf-8")
+    assert not has_statistics(tmp_path) and "no statistics" in update_reason(tmp_path, "16.24.1")
+    write_json(am / "16.23" / "manifest.json", {"patch": "16.23"})                # offline: the last good patch
+    assert latest_dir(am).name == "16.23" and "16.24 is out" in update_reason(tmp_path, "16.24.1")
+
+
+def test_a_write_that_fails_keeps_the_old_file(tmp_path, monkeypatch):
+    from hexplan import sources
+
+    table = tmp_path / "t.csv"
+    sources.write_csv(table, [{"a": "é"}, {"a": "1\n2"}], ["a"])
+    before = table.read_bytes()
+    assert sources.read_csv(table) == [{"a": "é"}, {"a": "1\n2"}] and before.startswith(b"a\r\n")
+
+    def broken_rows():
+        yield {"a": "x"}
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        sources.write_csv(table, broken_rows(), ["a"])
+    assert table.read_bytes() == before
+
+    tries, real = [], type(table).replace
+
+    def busy(self, target):                              # Windows: someone is reading the old file
+        tries.append(target)
+        if len(tries) < 3:
+            raise PermissionError
+        return real(self, target)
+
+    monkeypatch.setattr(type(table), "replace", busy)
+    monkeypatch.setattr(sources.time, "sleep", lambda s: None)
+    sources.write_json(tmp_path / "x.json", {"a": 1})
+    assert sources.read_json(tmp_path / "x.json") == {"a": 1} and len(tries) == 3
 
 
 def test_version_comparison():
