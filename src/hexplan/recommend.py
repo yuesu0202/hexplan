@@ -310,15 +310,16 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         what = static.item_name(ups[0]) if len(ups) == 1 else label
         if fits:
             r = fits[0]
-            other = next((o["items"] for o in fits[1:] if can_add(static, [o["items"]], [r["items"]])), None)
+            other = next((o["items"] for o in fits[1:] if o["items"] != r["items"]
+                          and can_add(static, [o["items"]], [r["items"]])), None)
             alt = f" (or {static.item_name(other)})" if other else ""
             lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}, in "
                          f"{float(r['pick']) * 100:.0f}% of this champion's games, lift "
                          f"{float(r['lift']) * 100:+.1f} pp.")
         elif not rows:
-            lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items "
-                         f"({', '.join(static.item_name(i) for i in ups[:3])}): only take it if you plan to "
-                         "build it.")
+            which = f" ({', '.join(static.item_name(i) for i in ups[:3])})" if len(ups) > 1 else ""
+            lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items{which}: "
+                         "only take it if you plan to build it.")
     for iid in quest_items(static, augment_id):
         row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
         seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
