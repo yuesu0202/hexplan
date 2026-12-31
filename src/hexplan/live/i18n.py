@@ -115,7 +115,7 @@ PLAN = {
     "upgrade_build": {HANS: "这个海克斯会强化{what}：出{item}。", HANT: "這個海克斯會強化{what}：出{item}。"},
     "items": {HANS: "出装（{g}）：{core}，然后 {opts}", HANT: "出裝（{g}）：{core}，然後 {opts}"},
     "items_only": {HANS: "出装（{g}）：{core}", HANT: "出裝（{g}）：{core}"},
-    "next_more": {HANS: "下一件（这套出装已齐）：{opts}", HANT: "下一件（這套出裝已齊）：{opts}"},
+    "next_more": {HANS: "下一件（其他合适的装备）：{opts}", HANT: "下一件（其他合適的裝備）：{opts}"},
     "next": {HANS: "下一件（{g}，已有 {core}）：{opts}", HANT: "下一件（{g}，已有 {core}）：{opts}"},
     "finish": {HANS: "补完核心（{g}）：{core}", HANT: "補完核心（{g}）：{core}"},
     "finish_then": {HANS: "补完核心（{g}）：{core}，然后 {opts}", HANT: "補完核心（{g}）：{core}，然後 {opts}"},
@@ -124,6 +124,9 @@ PLAN = {
     "upgrade_rare": {HANS: "这个海克斯会强化{item}，但它不是这名英雄的常用装备：打算出它才选。",
                      HANT: "這個海克斯會強化{item}，但它不是這名英雄的常用裝備：打算出它才選。"},
     "upgrade_have": {HANS: "这个海克斯会强化{what}：已有{item}。", HANT: "這個海克斯會強化{what}：已有{item}。"},
+    "upgrade_full": {HANS: "这个海克斯会强化{what}：装备栏已满，没有这件。",
+                     HANT: "這個海克斯會強化{what}：裝備欄已滿，沒有這件。"},
+    "quest_full": {HANS: "任务要求：{item}；装备栏已满，没有这件。", HANT: "任務要求：{item}；裝備欄已滿，沒有這件。"},
     "quest_have": {HANS: "任务要求：已有{item}。", HANT: "任務要求：已有{item}。"},
     "quest": {HANS: "任务要求：出{item}。", HANT: "任務要求：出{item}。"},
     "destiny": {HANS: "{aug}：首选{item}。", HANT: "{aug}：首選{item}。"},
@@ -260,7 +263,7 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Next item \((.+?), you have (.+?)\): (.+)", line)
     if m:
         return P("next", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))
-    m = re.fullmatch(r"Next item \(build complete\): (.+)", line)
+    m = re.fullmatch(r"Next item \(other good items\): (.+)", line)
     if m:
         return P("next_more", opts=ors(m[1]))
     m = re.fullmatch(r"Finish the core \((.+?)\): (.+?), then (.+)", line)
@@ -279,6 +282,12 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"This augment upgrades (.+?): you have (.+)\.", line)
     if m:
         return P("upgrade_have", what=effect(m[1]), item=m[2])
+    m = re.fullmatch(r"This augment upgrades (.+?): your slots are full without it\.", line)
+    if m:
+        return P("upgrade_full", what=effect(m[1]))
+    m = re.fullmatch(r"Quest requirement: (.+); your slots are full without it\.", line)
+    if m:
+        return P("quest_full", item=m[1])
     m = re.fullmatch(r"Quest requirement: you have (.+)\.", line)
     if m:
         return P("quest_have", item=m[1])

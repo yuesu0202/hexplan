@@ -394,7 +394,7 @@ class LiveLoop:
             self.echo("Same cards again: the offer was hidden, not picked.")
         if self.mouse is not None and not (st and st.result):
             self.mouse.active.set()
-        items = st.items if st else []
+        items = self._build_items()
         if not changed and self.shown == offer.ids:
             if self.hidden and now - self.hidden_at <= RESHOW_S:
                 return
@@ -410,7 +410,7 @@ class LiveLoop:
         self.shown = offer.ids
         self.shop_on, self.shop_key = False, None          # the offer panel replaces the item panel
         cid = self.champion or (st.champion_id if st else None)
-        self.card_items = list(items)
+        self.card_items, items = items, st.items if st else []
         if self.rec.locale == "en_us" or not st:
             self.rec.detect_locale(reads)
         try:
@@ -443,12 +443,12 @@ class LiveLoop:
     def _show_after_pick(self, win, aid: str, now: float) -> None:
         st = self.state
         cid = self.champion or (st.champion_id if st else None)
+        self.after_aid, self.card_items = aid, self._build_items()
         try:
             card = self.rec.after_pick(cid, aid, st.items if st else [], enemies=st.enemy_items if st else None)
         except Exception:
             self._error("after_pick")
             return
-        self.after_aid, self.card_items = aid, list(st.items) if st else []
         if not card or not card.get("panel_plan"):
             if self.after_until is not None:             # an update after buying, with nothing left to say
                 self._hide()
@@ -457,6 +457,11 @@ class LiveLoop:
         self._show(card, win)
         self.after_until = self.after_until or now + AFTER_PICK_S
         self.shop_on, self.shop_key = False, None
+
+    def _build_items(self) -> list[str]:
+        """The held items that decide the advice: not potions, and whatever slot they are in."""
+        items = self.state.items if self.state else []
+        return sorted(i for i in items if "Consumable" not in (self.rec.static.items.get(i) or {}).get("tags", []))
 
     def can_buy(self, now: float) -> bool:
         """ARAM: you can buy only at the start and while dead (and in the fountain right after respawning)."""
@@ -476,7 +481,8 @@ class LiveLoop:
             return
         st = self.state
         cid = self.champion or st.champion_id
-        key = (cid, tuple(st.items), tuple(self.session.held), tuple((c, tuple(i)) for c, i in st.enemy_items),
+        key = (cid, tuple(self._build_items()), tuple(self.session.held),
+               tuple((c, tuple(i)) for c, i in st.enemy_items),
                self.rec.locale, self.show_numbers)
         if key == self.shop_key and not (self.hidden and self.shop_on):
             return
@@ -505,8 +511,7 @@ class LiveLoop:
         if self.after_until is not None and now >= self.after_until:
             self.after_until = None
             self._hide()
-        if self.after_until is not None and not closed and not self.hidden and self.state \
-                and self.state.items != self.card_items:
+        if self.after_until is not None and not closed and not self.hidden and self._build_items() != self.card_items:
             self._show_after_pick(win, self.after_aid, now)
         if closed:
             self._hide()

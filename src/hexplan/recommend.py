@@ -189,21 +189,28 @@ def holds_build(best: list[dict], rows: list[dict], held: set[str]) -> bool:
 
 def _other_items(groups: dict[str, list[dict]], static: StaticData, have: set[str], avoid: set[str] | None,
                  usual: list[dict]) -> list[dict]:
-    """The build is complete and slots are left: the best next items of the champion's other builds, else its usual
-    items by win rate. Not an item for the other damage type than what is held."""
-    from .matchup import damage_kind
+    """No item left in the builds that were started, and slots are: the best next items of the champion's other builds,
+    else its usual items by win rate. Only items that win more than average, and that suit the held ones: no AP next to
+    AD items (or the other way round), and only tank items next to tank items."""
+    from .matchup import damage_kind, is_tank_item
 
     ad, ap = (sum(damage_kind(static, i)[k] for i in have) for k in (0, 1))
     wrong = (0.0, 1.0) if ad > ap else (1.0, 0.0) if ap > ad else None
+
+    def suits(iid: str, lift) -> bool:
+        if _f(lift) <= 0:
+            return False
+        return is_tank_item(static, iid) if ad == ap == 0 else damage_kind(static, iid) != wrong
+
     best: dict[str, dict] = {}
     for o in _next_options(static, [o for rows in groups.values() for o in rows], have, avoid):
         best.setdefault(o["option_item"], o)
-    found = [o for o in best.values() if damage_kind(static, o["option_item"]) != wrong]
+    found = [o for o in best.values() if suits(o["option_item"], o["option_lift"])]
     if not found:
         rows = [{"option_item": r["items"], "option_lift": _f(r["lift"])} for r in usual
                 if r["kind"] == "item" and _f(r["pick"]) >= HELD_MIN_PICK and is_core_item(static.items.get(r["items"]))
                 and r["items"] not in have and r["items"] not in (avoid or ()) and can_add(static, [r["items"]], have)
-                and damage_kind(static, r["items"]) != wrong]
+                and suits(r["items"], r["lift"])]
         found = sorted(rows, key=lambda o: -o["option_lift"])
     return _two(static, found)
 
@@ -217,7 +224,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
     With the augment's mechanics tags (`aug`) and no build started yet: the group that fits the augment, if one
     clearly does; when it wins more than AUG_BUILD_LIMIT less than the best one, it comes second as an alternative;
     with a core held, a next item that shares the augment's tags is moved first.
-    An item you hold is never named as one to buy. With the whole build held, the champion's other good items follow
+    An item you hold is never named as one to buy. With nothing left in it, the champion's other good items follow
     (`usual`: its rows of champion_items.csv); with six finished items there is nothing to say."""
     from . import features as F
 
@@ -226,7 +233,8 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
     ranked = ranked_groups(groups)
     if slots_full(static, owned or []):
         return []
-    have = with_finished(static, set(owned or []), {i for rows in groups.values() for i in build_items(rows)})
+    have = with_finished(static, set(owned or []), {i for rows in groups.values() for i in build_items(rows)}
+                         | {r["items"] for r in usual or [] if r["kind"] == "item"})
     names = {name(i) for i in owned or []}
     as_held = lambda i: BOUGHT_AS[name(i)] if name(i) not in names and BOUGHT_AS.get(name(i)) in names else name(i)
     build_tags = set(aug or {}) & BUILD_TAGS
@@ -263,7 +271,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
                         + then(rows, have | set(core))]
         if complete:
             nxt = _other_items(groups, static, have, avoid, usual or [])
-            return ["Next item (build complete): " + " or ".join(pp(o) for o in nxt)] if nxt else []
+            return ["Next item (other good items): " + " or ".join(pp(o) for o in nxt)] if nxt else []
         groups = {k: rows for k, rows in groups.items() if can_add(static, core_of(rows), have)}
         ranked = ranked_groups(groups)
     lines = []
@@ -362,11 +370,14 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
     am = latest_dir(data_root / "processed" / "arammeta")
     items = champion_rows(am / "champion_items.csv", cid) if am else []
     label, ups = upgrade_items(static, augment_id)
-    names = held_names(static, owned or [])
+    names, full = held_names(static, owned or []), slots_full(static, owned or [])
     held_ups = [i for i in ups if is_held(static, i, names)]
     if held_ups:
         what = static.item_name(ups[0]) if len(ups) == 1 else label
         lines.append(f"- This augment upgrades {what}: you have {static.item_name(held_ups[0])}.")
+    elif ups and full:
+        lines.append(f"- This augment upgrades {static.item_name(ups[0]) if len(ups) == 1 else label}: your slots are "
+                     "full without it.")
     elif ups:
         rows = sorted((r for r in items if r["kind"] == "item" and r["items"] in ups),
                       key=lambda r: -float(r["pick"] or 0))
@@ -388,13 +399,16 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         if is_held(static, iid, names):
             lines.append(f"- Quest requirement: you have {static.item_name(iid)}.")
             continue
+        if full:
+            lines.append(f"- Quest requirement: {static.item_name(iid)}; your slots are full without it.")
+            continue
         row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
         seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
             " (not among this champion's usual items)"
         lines.append(f"- Quest requirement: build {static.item_name(iid)}{seen}.")
     if augment_id == WEAPON_OF_DESTINY:
         d = model.champions.get(cid, {})
-        if d.get("destiny_item") and not is_held(static, d["destiny_item"], names):
+        if d.get("destiny_item") and not full and not is_held(static, d["destiny_item"], names):
             lines.append(f"- Weapon of Destiny: best first pick {static.item_name(d['destiny_item'])} "
                          f"(lift {(d.get('destiny_lift') or 0) * 100:+.1f} pp).")
     groups: dict[str, list[dict]] = {}

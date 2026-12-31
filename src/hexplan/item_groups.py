@@ -32,6 +32,8 @@ BOUGHT_AS = {"Seraph's Embrace": "Archangel's Staff", "Muramana": "Manamune", "F
              "Diadem of Songs": "Whispering Circlet"}
 
 
+# The reward of its quest takes the place of the two items it asks for (its price is the two together).
+MADE_OF = {"Wooglet's Witchcap": ("Rabadon's Deathcap", "Zhonya's Hourglass")}
 SLOTS = 6
 _TURNS_INTO = {a: b for b, a in BOUGHT_AS.items()}
 
@@ -60,7 +62,7 @@ def held_names(static: StaticData, held) -> set[str]:
         iid = todo.pop()
         name = _name(static, iid)
         if name and _key(name) not in out:
-            out |= {_key(n) for n in (name, BOUGHT_AS.get(name), _TURNS_INTO.get(name)) if n}
+            out |= {_key(n) for n in (name, BOUGHT_AS.get(name), _TURNS_INTO.get(name), *MADE_OF.get(name, ())) if n}
             todo += (static.items.get(iid) or {}).get("from") or []
     return out
 

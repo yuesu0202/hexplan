@@ -222,8 +222,8 @@ class Recommender:
         for h in held:
             for ln in self._plan_lines(cid, h, items, feats):
                 plain = not ln.startswith(i18n.OTHER_HEADS)
-                # built already, or advice for choosing: it is taken now
-                plain = plain and ": you have " not in ln and "only take it if" not in ln
+                # built already or no room for it, or advice for choosing: it is taken now
+                plain = plain and not any(x in ln for x in (": you have ", "slots are full", "only take it if"))
                 if plain and ln not in links:
                     links.append(ln)
         base = [ln[2:] if ln.startswith("- ") else ln

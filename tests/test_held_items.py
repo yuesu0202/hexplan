@@ -17,7 +17,7 @@ from hexplan.live.runner import AFTER_PICK_S, GameLog, LiveLoop
 from hexplan.recommend import item_lines, plan
 from hexplan.static import StaticData
 
-AD, AP = {"FlatPhysicalDamageMod": 50}, {"FlatMagicDamageMod": 80}
+AD, AP, TANK = {"FlatPhysicalDamageMod": 50}, {"FlatMagicDamageMod": 80}, {"FlatHPPoolMod": 400}
 
 
 def _it(name, stats=AD, total=3000, tags=(), from_=()):
@@ -28,7 +28,9 @@ def _it(name, stats=AD, total=3000, tags=(), from_=()):
 ST = StaticData(items={
     "1": _it("Infinity Edge"), "223001": _it("Infinity Edge"), "2": _it("Kraken"), "3": _it("Rite of Ruin", AP),
     "120003": _it("Rite Of Ruin", AP), "4": _it("Bloodthirster"), "5": _it("Collector"), "6": _it("Navori"),
-    "7": _it("Shiv"), "8": _it("Deathcap", AP), "3004": _it("Manamune", from_=["3070"]), "3042": _it("Muramana"),
+    "7": _it("Shiv"), "220007": _it("Shiv"), "8": _it("Rabadon's Deathcap", AP), "9": _it("Plate", TANK),
+    "10": _it("Heart", TANK), "228002": _it("Wooglet's Witchcap", AP, 6000),
+    "3004": _it("Manamune", from_=["3070"]), "3042": _it("Muramana"),
     "3070": _it("Tear of the Goddess", {}, 400), "323070": _it("Tear of the Goddess", {}, 400),
     "1001": _it("Boots", {}, 300, ["Boots"]), "3020": _it("Sorcerer's Shoes", {}, 1100, ["Boots"], ["1001"]),
     "3175": _it("Spellslinger's Shoes", {}, 1100, ["Boots"], ["3020"])},
@@ -80,13 +82,27 @@ def test_a_complete_build_goes_on_with_other_good_items_of_the_same_kind():
     usual = [{"kind": "item", "items": i, "pick": "0.2", "lift": str(n / 100)} for n, i in enumerate("6783")]
     held = ["1", "2", "4", "5"]
     assert item_lines({"a": _group("1+2", "45")}, ST, held, usual=usual) == \
-        ["Next item (build complete): Shiv (+1.0) or Navori (+0.0)"]        # better, but no AP items for an AD build
+        ["Next item (other good items): Shiv (+1.0)"]         # Navori: not above average; no AP items
     other = {"a": _group("1+2", "45"), "b": _group("7+8", "56", 0.0)}
-    assert item_lines(other, ST, held, usual=usual) == ["Next item (build complete): Navori (+2.0)"]
-    line = "Next item (build complete): Shiv or Navori"
+    assert item_lines(other, ST, held, usual=usual) == ["Next item (other good items): Navori (+2.0)"]
+    line = "Next item (other good items): Shiv or Navori"
     assert i18n.short_plan([line]) == [line]
-    assert i18n.plan_line(line, i18n.HANS) == "下一件（这套出装已齐）：Shiv 或 Navori"
-    assert i18n.plan_line(line, i18n.HANT) == "下一件（這套出裝已齊）：Shiv 或 Navori"
+    assert i18n.plan_line(line, i18n.HANS) == "下一件（其他合适的装备）：Shiv 或 Navori"
+    assert i18n.plan_line(line, i18n.HANT) == "下一件（其他合適的裝備）：Shiv 或 Navori"
+
+
+def test_other_good_items_suit_the_build_and_are_not_held_under_another_id():
+    usual = [{"kind": "item", "items": i, "pick": "0.2", "lift": "0.05"} for i in ("3", "7", "9")]
+    other = lambda held, core: item_lines({"a": _group(core, core[0])}, ST, held, usual=usual)
+    assert other(["1", "2"], "1+2") == ["Next item (other good items): Shiv (+5.0) or Plate (+5.0)"]
+    assert other(["1", "2", "220007"], "1+2") == ["Next item (other good items): Plate (+5.0)"]
+    assert other(["9", "10"], "9+10") == []                                # a tank gets no damage items
+    assert other(["1", "2", "7", "9"], "1+2") == []                         # Rite of Ruin is AP: nothing left to say
+
+
+def test_a_finished_quest_keeps_the_two_items_it_used():
+    names = held_names(ST, ["228002"])
+    assert is_held(ST, "8", names) and not is_held(ST, "3", names)          # Rabadon's Deathcap went into Wooglet's
 
 
 def test_nothing_is_recommended_with_full_slots():
@@ -108,6 +124,18 @@ def test_upgrade_and_quest_lines_say_what_you_have(tmp_path):
         ["这个海克斯会强化Infinity Edge：已有Infinity Edge。", "任务要求：已有Infinity Edge。"]
     assert [i18n.plan_line(x, i18n.HANT) for x in (up, quest)] == \
         ["這個海克斯會強化Infinity Edge：已有Infinity Edge。", "任務要求：已有Infinity Edge。"]
+
+
+def test_upgrade_and_quest_lines_with_full_slots(tmp_path):
+    full = ["2", "3", "7", "8", "9", "10"]
+    lines = [ln[2:] for a in "aq" for ln in plan("22", a, ST, tmp_path, None, full) if "slots" in ln]
+    assert lines == ["This augment upgrades Infinity Edge: your slots are full without it.",
+                     "Quest requirement: Infinity Edge; your slots are full without it.",
+                     "Quest requirement: Bloodthirster; your slots are full without it."]
+    assert [i18n.plan_line(x, i18n.HANS) for x in lines[:2]] == \
+        ["这个海克斯会强化Infinity Edge：装备栏已满，没有这件。", "任务要求：Infinity Edge；装备栏已满，没有这件。"]
+    assert [i18n.plan_line(x, i18n.HANT) for x in lines[:2]] == \
+        ["這個海克斯會強化Infinity Edge：裝備欄已滿，沒有這件。", "任務要求：Infinity Edge；裝備欄已滿，沒有這件。"]
 
 
 def test_enemy_lines_skip_an_item_held_under_another_id():
@@ -191,6 +219,33 @@ def test_offer_panel_follows_what_you_buy_without_logging_the_offer_again(tmp_pa
     assert g.up is None                                          # a click hid it: buying doesn't bring it back at once
     g.run(3)
     assert g.up["panel_plan"] == ["A", "B"]
+
+
+def test_potions_and_moved_items_do_not_redraw_a_panel(tmp_path):
+    g = _game(tmp_path, ("1", "2", "3", "4"))
+    g.loop.rec.static = StaticData(champions=g.loop.rec.static.champions, champion_info=g.loop.rec.static.champion_info,
+                                   champion_names=g.loop.rec.static.champion_names,
+                                   items={"P": {"name": "Potion", "tags": ["Consumable"]}})
+    g.items = ["A", "C", "P"]
+    g.run(0.7)
+    shows = g.shows
+    g.items = ["C", "A"]
+    g.run(0.7)
+    assert g.shows == shows
+
+
+def test_a_failing_update_of_the_picked_panel_is_tried_once(tmp_path):
+    g = _game(tmp_path, ("1", "2", "3", "4"))
+    g.mouse.click_card(1)
+    g.loop.tick()
+    g.screen.offer = None
+    while not (g.up and g.up.get("after_pick")):
+        g.run(0.35)
+    calls = []
+    g.loop.rec.after_pick = lambda *a, **kw: calls.append(1) or 1 / 0
+    g.items = ["A"]
+    g.run(1.5)
+    assert len(calls) == 1
 
 
 def test_picked_panel_follows_what_you_buy_and_still_ends_on_time(tmp_path):
