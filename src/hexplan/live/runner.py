@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import stat_bonus as SB
 from . import i18n
 from . import layout as L
 from .engine import format_text
@@ -482,15 +483,16 @@ class LiveLoop:
             return
         st = self.state
         cid = self.champion or st.champion_id
+        bonus = SB.can_buy(self.rec.static, st.game_mode, st.level, st.gold)
         key = (cid, tuple(self._build_items()), tuple(self.session.held),
                tuple((c, tuple(i)) for c, i in st.enemy_items),
-               self.rec.locale, self.show_numbers)
+               self.rec.locale, self.show_numbers, bonus)
         if key == self.shop_key and not (self.hidden and self.shop_on):
             return
         changed = key != self.shop_key
         self.shop_key = key
         try:
-            card = self.rec.shop(cid, list(st.items), list(self.session.held), st.enemy_items)
+            card = self.rec.shop(cid, list(st.items), list(self.session.held), st.enemy_items, bonus)
         except Exception:
             self._error("shop")
             return

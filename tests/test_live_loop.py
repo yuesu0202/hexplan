@@ -135,7 +135,7 @@ class Rec:
     def detect_locale(self, reads):
         return self.locale
 
-    def shop(self, cid, items=None, held=None, enemies=None):
+    def shop(self, cid, items=None, held=None, enemies=None, stat_bonus=False):
         return None                                  # no item panel unless a test sets one
 
     def recommend(self, cid, offered, rnd, items=None, held=None, round_estimated=False, enemies=None):
@@ -444,7 +444,7 @@ def test_item_panel_while_you_can_buy(tmp_path):
 
     feed.fetch = fetch
     calls, posts = [], []
-    rec.shop = lambda cid, items=None, held=None, enemies=None: (calls.append(enemies) or
+    rec.shop = lambda cid, items=None, held=None, enemies=None, stat_bonus=False: (calls.append(enemies) or
                                                                  {"shop": True, "lang": "en", "champion": "Ahri",
                                                                   "panel_plan": ["Items (AP): x"], "plan": ["x"]})
     loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json",

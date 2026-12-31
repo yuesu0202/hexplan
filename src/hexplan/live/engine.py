@@ -13,9 +13,10 @@ import re
 from pathlib import Path
 
 from .. import recommend as R
+from .. import stat_bonus as SB
 from . import i18n, icons
 from .match import normalize, split_ids
-from ..item_groups import held_names, is_held
+from ..item_groups import held_names, is_held, slots_full
 from ..model import Model, score_offers
 from ..show import latest_dir
 from ..sources import read_json
@@ -210,9 +211,10 @@ class Recommender:
                 "picked": self.display_name(aid), **self._panel_plan(lines, items, matchup=True, limit=6)}
 
     def shop(self, cid: str | None, items: list[str] | None = None, held: list[str] | None = None,
-             enemies=None) -> dict | None:
+             enemies=None, stat_bonus: bool = False) -> dict | None:
         """The panel shown while you can buy (dead, or at the start): the next items for what you hold, the item
-        links of the augments you hold (upgrade / quest items not built yet), and the enemy-team lines."""
+        links of the augments you hold (upgrade / quest items not built yet), and the enemy-team lines. stat_bonus:
+        Stat Bonus can be bought now; it is suggested when no item is left to buy."""
         if not cid:
             return None
         self.prepare(cid)
@@ -234,6 +236,10 @@ class Recommender:
                 for ln in R.plan(cid, "", self.static, self.data_root, self.model, owned=items, aug=tags or None,
                                  enemies=enemies)
                 if not ln.startswith("- Not in public data")]
+        full = slots_full(self.static, items or [])
+        known = bool(R.champion_rows(self.am / "item_groups.csv", cid))          # else it is the data that is missing
+        if stat_bonus and (full or known and not links and not any(ln.startswith(i18n.ITEM_HEADS) for ln in base)):
+            base.insert(0, SB.line(self.static, full))
         lines = links[:2] + base
         text, url = self._credit(cid)
         return {"shop": True, "lang": self.lang, "champion": self.champion_display(cid),
