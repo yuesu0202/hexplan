@@ -20,22 +20,24 @@ def _norm(s: str) -> str:
     return re.sub(r"[\W_]", "", s.lower())
 
 
-def _by_name(q: str, english: dict[str, str], local: list[dict[str, str]], prefer: set[str] = frozenset()) -> list[str]:
-    """The ids named `q`: exactly, then by letters and digits only, then those whose name starts with it (only the
-    ones in `prefer`, if any are). English names win; the client's other languages count together, as one name can
-    mean different things in them. Then there is no hit: better unknown than the wrong one."""
+def _by_name(q: str, english: dict[str, str], local: list[dict[str, str]]) -> list[str]:
+    """The ids named `q`, by letters and digits only, else those whose name starts with it. English names win; the
+    client's other languages count together. There one name can mean different things (exact spelling may tell them
+    apart): then no hit, better unknown than the wrong one."""
     key = _norm(q)
-    tests = [lambda n: n == q] if q else []
-    if key:                      # "???" is an augment's name: without letters, only the exact name counts
-        tests += [lambda n: _norm(n) == key, lambda n: _norm(n).startswith(key)]
-    for test in tests:
-        for tables in ([english], local):
-            hits = list(dict.fromkeys(i for table in tables for i, n in table.items() if n and test(n)))
-            hits = [h for h in hits if h in prefer] or hits
-            if hits:
-                kinds = {re.sub(r"^the ", "", english.get(h, "").lower()) for h in hits}      # "The Black Cleaver"
-                different = tables is local and len(kinds) > 1
-                return [] if different else hits
+    if not key:                  # "???" is an augment's name: without letters, only the exact name counts
+        return list(dict.fromkeys(i for t in (english, *local) for i, n in t.items() if n and n == q))
+    for same in (str.__eq__, str.startswith):
+        hits = [i for i, n in english.items() if same(_norm(n or ""), key)]
+        if hits:
+            return hits
+        found = [(i, n) for t in local for i, n in t.items() if same(_norm(n or ""), key)]
+        for hits in ({i for i, _ in found}, {i for i, n in found if n == q}):
+            kinds = {re.sub(r"^the ", "", english.get(i, "").lower()) for i in hits}         # "The Black Cleaver"
+            if hits and (len(kinds) == 1 or len({i[-4:] for i in hits}) == 1):    # 226675: a mode's copy of 6675
+                return list(hits)
+        if found:
+            return []
     return []
 
 
@@ -46,8 +48,8 @@ def resolve_augment(static: StaticData, query: str, prefer: set[str]) -> str | N
     if q.isdigit():
         return q
     english = {aid: a["name"] for aid, a in static.augments.items()}
-    hits = _by_name(q, english, list((static.augment_names or {}).values()), prefer)
-    return min(hits, key=int) if hits else None
+    hits = _by_name(q, english, list((static.augment_names or {}).values()))
+    return min([h for h in hits if h in prefer] or hits, key=int, default=None)
 
 
 def upgrade_items(static: StaticData, augment_id: str) -> tuple[str, list[str]]:
@@ -394,7 +396,7 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
         if iid:
             item_ids[iid] = 1.0
         else:
-            lines.append(f"(unknown item {q!r})")
+            lines.append(f"(unknown item {q!r}, or a name of several: use the id)")
     feats, cfg = _context(cid, model, static, am)
     planned = (F.planned_build(item_ids, feats.cat.usual_items.get(cid, {})) if feats and item_ids else None)
     combos = [c for c in load_combos(latest_dir(data_root / "processed" / "arammayhem")) if c["champion_id"] == cid]

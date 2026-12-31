@@ -167,7 +167,7 @@ def test_names_in_a_chinese_client_and_names_without_letters():
                    augment_names={"zh_cn": {"1100": "尤里卡", "1200": "侵蚀", "1300": "爆发"},
                                   "zh_my": {"1100": "尤里卡", "1200": "腐蚀", "1300": "侵蚀"}},
                    items={"1038": item("B. F. Sword"), "772139": item(""), "3134": item("Serrated Dirk"),
-                          "2020": item("The Brutalizer"), "221038": item("B. F. Sword")},
+                          "2020": item("The Brutalizer"), "221038": item("B.F. Swords")},
                    item_names={"zh_cn": {"1038": "暴风之剑", "221038": "暴风之剑", "772139": "", "2020": "残暴之力"},
                                "zh_my": {"3134": "残暴之力"}})
     every = {"5", "1100", "1200", "1300"}
@@ -176,7 +176,9 @@ def test_names_in_a_chinese_client_and_names_without_letters():
     assert resolve_augment(s, "???", every) == "5"
     assert resolve_augment(s, "!!", every) is None and resolve_augment(s, "", every) is None
     assert resolve_augment(s, "侵蚀", every) is None            # a different augment in each client: don't guess
-    assert resolve_augment(s, "侵蚀", {"1300"}) == "1300"
+    assert resolve_augment(s, "侵蚀", {"1300"}) is None         # also when only one has data for this champion
+    s.augments.update({"308": {"name": "Firefox"}, "1308": {"name": "FireFox"}})
+    assert resolve_augment(s, "Firefox", {"1308"}) == "1308"   # the one with data, whatever the exact spelling
     assert resolve_item(s, "暴风之剑") == resolve_item(s, "bf sword") == "1038"
     assert resolve_item(s, "无尽之刃") is None and resolve_item(s, "") is None
     assert resolve_item(s, "残暴之力") is None                  # two items; a mode's copy of one item is no problem
