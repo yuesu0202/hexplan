@@ -101,3 +101,13 @@ def test_what_an_enemy_built_overrides_its_usual_build():
 def test_mixed_team_gives_no_resist_line():
     lines, avoid = _lines([("1", []), ("3", []), ("10", []), ("8", []), ("6", [])])
     assert not any(ln.startswith("Enemy damage") for ln in lines) and not avoid
+
+
+def test_matchup_items_can_be_held_together():
+    tanks = [("6", []), ("7", []), ("1", []), ("2", [])]
+    line = lambda owned=None: next((ln for ln in _lines(tanks, owned)[0] if ln.startswith("Enemy tanks")), "")
+    assert "Lord Dominik's Regards" in line() and "Mortal Reminder" not in line()
+    m = M.matchup(ST, tanks, USUAL)                              # its only usual one is excluded: no other item instead
+    only = M.lines(ST, "22", m, {"3036": 0.4, "3031": 0.5}, ["3033"], CRIT, SEEN)
+    assert not any(ln.startswith("Enemy tanks") for ln in only)
+    assert "Lord Dominik's Regards" not in line(["3033"]) and "Blade of The Ruined King" in line(["3033"])
