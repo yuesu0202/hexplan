@@ -366,8 +366,14 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         for r in champion_rows(am / "item_groups.csv", cid):
             groups.setdefault(r["group"], []).append(r)
     mu_lines, avoid = matchup_advice(cid, static, am, groups, enemies, owned)
-    lines += ["- " + ln for ln in item_lines(groups, static, owned, aug, avoid)]
-    lines += ["- " + ln for ln in mu_lines]
+    builds = item_lines(groups, static, owned, aug, avoid)
+    shown = " ".join(builds[:1] + [ln for ln in builds[1:] if ln.startswith("Alternative ")])      # as in the panel
+    against = {i for rows in groups.values() for i in build_items(rows)} & avoid        # ids: names are not unique
+    if any(static.item_name(i) in shown for i in against):
+        from .matchup import soften
+
+        mu_lines = soften(mu_lines)
+    lines += ["- " + ln for ln in builds + mu_lines]
     tc = latest_dir(data_root / "processed" / "tencent")
     if tc:
         orders = champion_rows(tc / "skill_orders.csv", cid)
