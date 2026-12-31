@@ -271,3 +271,20 @@ def test_exe_version_file_accepts_a_beta_version():
         fixed = {k.arg: k.value for k in info.keywords[0].value.keywords}
         assert ast.literal_eval(fixed["filevers"]) == ast.literal_eval(fixed["prodvers"]) == numbers
         assert f"'{version}'" in build.version_info(version)
+
+
+def test_release_notes_stop_when_the_tag_is_not_the_codes_version(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "packaging" / "release_notes.py"
+    spec = importlib.util.spec_from_file_location("packaging_release_notes", path)
+    rn = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rn)
+    log = "## 0.6.0-beta.1 (2027-01-05)\n\n- **New**: a thing.\n\n## 0.6.0\n\n- Final.\n"
+    monkeypatch.setattr(rn, "__version__", "0.6.0-beta.1", raising=False)
+    assert "hexplan-0.6.0-beta.1-win64.zip" in rn.notes("0.6.0-beta.1", log)
+    for tag, code in (("0.6.0-beta.1", "0.5.0"), ("0.6.0", "0.6.0-beta.1")):
+        monkeypatch.setattr(rn, "__version__", code)
+        with pytest.raises(SystemExit, match=f"says {tag}, but .* says {code}"):
+            rn.notes(tag, log)
