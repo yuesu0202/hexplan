@@ -116,11 +116,15 @@ def test_matchup_items_can_be_held_together():
 def _damage_line(tmp_path, enemies, core, option="3031"):
     """The damage line of the whole plan for champion 22, whose only build is `core`, then `option`."""
     import csv
+    import tempfile
+    from pathlib import Path
 
     from hexplan.recommend import plan
 
+    # a new folder for each call: files read before are remembered by path and time, and Windows' file times are coarse
+    tmp_path = Path(tempfile.mkdtemp(dir=tmp_path))
     am = tmp_path / "processed" / "arammeta" / "16.24"
-    am.mkdir(parents=True, exist_ok=True)
+    am.mkdir(parents=True)
     (am / "manifest.json").write_text('{"patch": "16.24"}', encoding="utf-8")
     usual = [{"champion_id": c, "kind": "item", "items": i, "pick": p, "lift": 0} for c, u in USUAL.items()
              for i, p in u.items()]
