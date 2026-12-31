@@ -261,8 +261,9 @@ def test_a_staff_that_transforms_does_not_exclude_what_it_becomes():
                             "2": "Riftmaker", "3": "Sterak's Gage"}.items()})
     groups = {"a": [{"core": "1+3040", "group_name": "AP", "group_games": 9000, "option_item": o, "option_games": 5000,
                      "option_lcb": 0.02, "option_lift": 0.02} for o in ("3", "2")]}
-    assert item_lines(groups, st, ["3003"]) == ["Items (AP): Rod of Ages + Seraph's Embrace, then Riftmaker (+2.0)"]
-    assert item_lines(groups, st, ["1", "3003"]) == ["Finish the core (AP): Seraph's Embrace, then Riftmaker (+2.0)"]
+    assert item_lines(groups, st, ["3003"]) == ["Finish the core (AP): Rod of Ages, then Riftmaker (+2.0)"]
+    assert item_lines(groups, st, ["1", "3003"]) == \
+        ["Next item (AP, you have Rod of Ages + Archangel's Staff): Riftmaker (+2.0)"]       # it turns by itself
 
 
 def test_transformed_items_follow_the_rules_of_the_item_you_buy():
@@ -301,8 +302,8 @@ def test_the_upgrade_line_names_items_that_can_be_bought(tmp_path):
 
     assert upgrades([]) == ["- This augment upgrades Sheen: build Trinity Force"]      # not "(or Essence Reaver)"
     assert upgrades(["3057"]) == upgrades([])
-    assert upgrades(["3508"]) == ["- This augment upgrades Sheen: build Essence Reaver"]    # held: the panel hides it
-    assert upgrades(["3100"]) == []                                                     # neither can be bought
+    assert upgrades(["3508"]) == ["- This augment upgrades Sheen: you have Essence Reaver."]
+    assert upgrades(["3100"]) == ["- This augment upgrades Sheen: you have Lich Bane."]     # no other one fits now
 
 
 def test_item_groups_rank_by_lift_and_flag_a_weaker_popular_build():

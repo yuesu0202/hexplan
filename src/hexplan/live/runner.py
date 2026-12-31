@@ -216,6 +216,8 @@ class LiveLoop:
         self.hidden = True
         self.hidden_at = -1e9
         self.after_until: float | None = None
+        self.after_aid: str | None = None      # the augment of the "Picked" panel
+        self.card_items: list[str] = []        # the items the offer or "Picked" panel was made for
         self.redraw = False                # relocalize(): paint the offer panel again, without logging it again
         self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
@@ -392,10 +394,15 @@ class LiveLoop:
             self.echo("Same cards again: the offer was hidden, not picked.")
         if self.mouse is not None and not (st and st.result):
             self.mouse.active.set()
+        items = st.items if st else []
         if not changed and self.shown == offer.ids:
-            if self.hidden and self.card and now - self.hidden_at > RESHOW_S:
-                self._show(self.card, win)       # the click wasn't a pick: the offer is still up
-            return
+            if self.hidden and now - self.hidden_at <= RESHOW_S:
+                return
+            if items == self.card_items:
+                if self.hidden and self.card:
+                    self._show(self.card, win)       # the click wasn't a pick: the offer is still up
+                return
+            self.redraw = True                       # bought or sold something: new item advice
         if changed and self.labels:
             self.labels = []                                 # not on the new cards while they are scored
             self.post("labels", [])
@@ -403,7 +410,7 @@ class LiveLoop:
         self.shown = offer.ids
         self.shop_on, self.shop_key = False, None          # the offer panel replaces the item panel
         cid = self.champion or (st.champion_id if st else None)
-        items = st.items if st else []
+        self.card_items = list(items)
         if self.rec.locale == "en_us" or not st:
             self.rec.detect_locale(reads)
         try:
@@ -441,11 +448,14 @@ class LiveLoop:
         except Exception:
             self._error("after_pick")
             return
+        self.after_aid, self.card_items = aid, list(st.items) if st else []
         if not card or not card.get("panel_plan"):
+            if self.after_until is not None:             # an update after buying, with nothing left to say
+                self._hide()
             return
         card["cards_right"] = (self.card or {}).get("cards_right")
         self._show(card, win)
-        self.after_until = now + AFTER_PICK_S
+        self.after_until = self.after_until or now + AFTER_PICK_S
         self.shop_on, self.shop_key = False, None
 
     def can_buy(self, now: float) -> bool:
@@ -478,6 +488,9 @@ class LiveLoop:
             self._error("shop")
             return
         if not card or not card.get("panel_plan"):
+            if self.shop_on:                             # nothing left to buy: not the advice from before
+                self._hide()
+                self.shop_on = False
             return
         self._show(card, win)
         self.shop_on = True
@@ -492,6 +505,9 @@ class LiveLoop:
         if self.after_until is not None and now >= self.after_until:
             self.after_until = None
             self._hide()
+        if self.after_until is not None and not closed and not self.hidden and self.state \
+                and self.state.items != self.card_items:
+            self._show_after_pick(win, self.after_aid, now)
         if closed:
             self._hide()
             self.shown = None

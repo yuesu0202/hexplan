@@ -222,9 +222,9 @@ class Recommender:
         for h in held:
             for ln in self._plan_lines(cid, h, items, feats):
                 plain = not ln.startswith(i18n.OTHER_HEADS)
-                built = any(self.static.item_name(i) in ln for i in items or [])
-                plain = plain and "only take it if" not in ln      # advice for choosing; it is taken now
-                if plain and not built and ln not in links:
+                # built already, or advice for choosing: it is taken now
+                plain = plain and ": you have " not in ln and "only take it if" not in ln
+                if plain and ln not in links:
                     links.append(ln)
         base = [ln[2:] if ln.startswith("- ") else ln
                 for ln in R.plan(cid, "", self.static, self.data_root, self.model, owned=items, aug=tags or None,
