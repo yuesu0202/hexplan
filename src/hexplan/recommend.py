@@ -361,15 +361,17 @@ def resolve_item(static: StaticData, query: str) -> str | None:
     return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
 
 
-def _context(cid: str, model: Model, static: StaticData, am: Path):
-    """Category features and, if `hexplan analyze` saved one, the tested prior for this champion's cells."""
+def _context(cid: str, model: Model, static: StaticData, am: Path, feats=None):
+    """Category features and, if `hexplan analyze` saved one, the tested prior for this champion's cells. The features
+    cover all champions (about 10 MB): pass the `feats` of an earlier call to use them again."""
     from .category import CategoryData, Features, prior
     from .pipeline import CATEGORY_FILE
 
-    cat = CategoryData.load(am)
-    if not cat.pools:
-        return None, None
-    feats = Features(model, static, cat)
+    if feats is None:
+        cat = CategoryData.load(am)
+        if not cat.pools:
+            return None, None
+        feats = Features(model, static, cat)
     try:
         cfg = read_json(am / CATEGORY_FILE)
     except (OSError, ValueError):        # not written yet, or broken: the next refresh writes it again
