@@ -59,6 +59,8 @@ def test_only_when_no_item_is_left(rec):
     assert first(["1", "2"]) == "Next item (AD, you have Item1 + Item2): Item3"          # an item comes first
     assert first(["1", "2", "3"]) == "No other item to suggest: buy Stat Bonus (750 gold)"
     assert first(["1", "2", "3"], held=["up"]).startswith("This augment upgrades Item9")  # still one to build
+    enemy = rec.shop("103", ["1", "2", "3"], [], [("1", ["4", "5"]), ("2", ["4", "5"])], True)["panel_plan"]
+    assert enemy and enemy[0].startswith("Enemy damage mostly physical")                 # it names armor to buy
     full = ["4", "5", "6", "7", "8", "9"]
     assert first(full) == "Slots full: buy Stat Bonus (750 gold)"
     assert first(full, bonus=False) is None and first(["1", "2", "3"], bonus=False) is None
@@ -77,12 +79,14 @@ def test_the_line_uses_the_clients_name_and_shows_the_picture(rec):
     assert i18n.item_note([SB.line(ST, True)]) is None                                    # never under a card
 
 
-def test_the_panel_follows_gold_and_level(tmp_path):
+@pytest.mark.parametrize("helps", [True, False])
+def test_the_panel_follows_the_gold_only_when_the_advice_changes(tmp_path, helps):
     clock, asked, up = Clock(), [], []
     rec = Rec()
     rec.static = ST
     rec.shop = lambda cid, items, held, enemies, stat_bonus: (
-        asked.append(stat_bonus) or {"shop": True, "plan": [], "panel_plan": ["buy"] if stat_bonus else []})
+        asked.append(stat_bonus) or {"shop": True, "plan": [],
+                                     "panel_plan": ["item"] if not helps else ["buy"] if stat_bonus else []})
     feed = Feed(clock)
     fetch, me = feed.fetch, {"level": 9, "currentGold": 700.0}
 
@@ -96,10 +100,10 @@ def test_the_panel_follows_gold_and_level(tmp_path):
                     post=lambda *m: up.append(m[0]), echo=lambda s: None, feed=feed, grabber=Screen(),
                     window_fn=lambda: WIN, foreground_fn=lambda w: True, mouse=None, clock=clock)
     _run(loop, clock, 3)
-    assert asked == [False] and up == []
+    assert asked == [False] and up == ([] if helps else ["show"])
     me["currentGold"] = 760.0
     _run(loop, clock, 6)
     assert asked == [False, True] and up == ["show"]             # once, not for every bit of gold
     me["currentGold"] = 10.0                                     # bought
     _run(loop, clock, 9)
-    assert asked == [False, True, False] and up == ["show", "hide"]
+    assert asked == [False, True, False] and up == (["show", "hide"] if helps else ["show"])

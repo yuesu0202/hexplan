@@ -238,7 +238,8 @@ class Recommender:
                 if not ln.startswith("- Not in public data")]
         full = slots_full(self.static, items or [])
         known = bool(R.champion_rows(self.am / "item_groups.csv", cid))          # else it is the data that is missing
-        if stat_bonus and (full or known and not links and not any(ln.startswith(i18n.ITEM_HEADS) for ln in base)):
+        to_buy = links or any(ln.startswith(i18n.ITEM_HEADS + i18n.MATCHUP_HEADS) for ln in base)
+        if stat_bonus and (full or known and not to_buy):
             base.insert(0, SB.line(self.static, full))
         lines = links[:2] + base
         text, url = self._credit(cid)

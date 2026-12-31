@@ -223,6 +223,7 @@ class LiveLoop:
         self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
         self.shop_key = None
+        self.shop_card: dict | None = None
         self.item_panel = True          # the app's setting: show the item panel while you can buy
         self.card_labels = True         # the app's setting: the tier word on each card
         self.panel: dict | None = None  # what the panel shows
@@ -501,6 +502,9 @@ class LiveLoop:
                 self._hide()
                 self.shop_on = False
             return
+        if changed and self.shop_on and not self.hidden and card == self.shop_card:
+            return                          # same advice (only the gold changed): no redraw, no second log entry
+        self.shop_card = dict(card)
         self._show(card, win)
         self.shop_on = True
         if changed:
