@@ -220,9 +220,9 @@ class MainWindow:
             threading.Thread(target=work, daemon=True).start()
 
         def check_now():
-            def done(rel):
+            def done(text):
                 if info.winfo_exists():
-                    info.configure(text=self.tr("update_tip", v=rel["version"]) if rel else self.tr("up_to_date"))
+                    info.configure(text=text)
 
             threading.Thread(target=app._check_updates, args=(True, done), daemon=True).start()
 
