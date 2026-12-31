@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .matchup import MOSTLY, _finished, _my_kind
+from .matchup import MOSTLY, _finished
 from .static import StaticData
 
 SILVER, GOLD, PRISMATIC = "silver", "gold", "prismatic"
@@ -82,6 +82,9 @@ _NAMES = {"Ability Haste": "haste", "Ability Power": "ap", "Attack Damage": "ad"
 _OTHER = ("Critical Strike Damage", "Armor Penetration", "Magic Penetration", "Lethality", "Mana", "Base Mana Regen",
           "Base Health Regen", "Gold Per 10 Seconds", "Adaptive Force")
 _STAT = re.compile(r"\s*\d+(?:\.\d+)?%? (" + "|".join(sorted([*_NAMES, *_OTHER], key=len, reverse=True)) + r")\b")
+# Moonstone Renewer and Echoes of Helia work with heals and shields without giving Heal and Shield Power.
+_HEALS_ALLIES = re.compile(r"\bHealing or Shielding an ally\b", re.I)
+_TANKY, _NOT_TANKY = {"health", "armor", "mr"}, {"ad", "ap", "attack_speed", "crit", "heal_shield"}
 USED = 1 / 2            # the build uses a stat when at least this share of its finished items gives it
 CRIT_CAP, ATTACK_SPEED_CAP = 100.0, 3.0      # percent; attacks per second (3.003 in game)
 
@@ -108,18 +111,19 @@ def _gives(desc: str) -> set[str]:
 
 
 def used_stats(static: StaticData, items: list[str], physical_share: float | None = None) -> set[str]:
-    """The stats that help this build. items: the finished items held, or the build's. Penetration goes by damage
-    type, not for tanks and healers. Both resists count for a tank and for nobody else, except the one that mostly
-    misses the enemies' damage."""
+    """The stats that help this build. items: the finished items held, or the build's. Penetration follows the damage
+    stat the items give, but not for tanks and healers. Both resists count for a tank and for nobody else, except the
+    one that mostly misses the enemies' damage."""
     items = _finished(static, items)
     if not items:
         return set()
-    gives = [_gives((static.items.get(i) or {}).get("desc") or "") for i in items]
+    descs = [(static.items.get(i) or {}).get("desc") or "" for i in items]
+    gives = [_gives(d) | ({"heal_shield"} if _HEALS_ALLIES.search(d) else set()) for d in descs]
     used = {s for s in _NAMES.values() if sum(s in g for g in gives) / len(items) >= USED}
-    kind, tank = _my_kind(static, dict.fromkeys(items, 1.0))
+    tank = sum(bool(g & _TANKY) and not g & _NOT_TANKY for g in gives) / len(items) > 1 / 2
     if not tank and "heal_shield" not in used:
-        used |= {"ad": {"lethality", "armor_pen_pct"}, "ap": {"magic_pen", "magic_pen_pct"}}.get(kind or "", set())
-    used -= {"ad": {"ap"}, "ap": {"ad"}}.get(kind or "", set())
+        used |= {"lethality", "armor_pen_pct"} if "ad" in used else set()
+        used |= {"magic_pen", "magic_pen_pct"} if "ap" in used else set()
     if "crit" in used:
         used.add("crit_damage")
     if "health" in used:

@@ -21,6 +21,9 @@ ST = StaticData(items={
     "6": _it("400 Health 60 Armor", FlatHPPoolMod=400, FlatArmorMod=60),
     "7": _it("400 Health 60 Magic Resist", FlatHPPoolMod=400, FlatSpellBlockMod=60),
     "9": _it("45 Ability Power 10% Heal and Shield Power", **AP),
+    "10": _it("50% Attack Speed 45 Magic Resist 20% Tenacity Fray", PercentAttackSpeedMod=0.5, FlatSpellBlockMod=45),
+    "11": _it("25 Ability Power 200 Health 20 Ability Haste Starlit Grace Healing or shielding an ally chains", **AP),
+    "12": _it("30 Attack Damage 30 Ability Power 25% Attack Speed", **AD, **AP),
     "8": _it("35 Attack Damage 35% Armor Penetration", **AD),
 })
 MARKSMAN, ASSASSIN, MAGE, TANK = ["1", "2"], ["3"], ["4", "5"], ["6", "7"]
@@ -63,6 +66,16 @@ def test_what_a_build_uses():
     assert not {"lethality", "armor_pen_pct"} & used(["6", "7", "8"])           # a tank with one damage item
     assert "magic_pen" not in used(["9"]) and {"ap", "heal_shield"} <= used(["9"])
     assert "armor" not in used(["8"]) and used([]) == set()                     # Armor Penetration is not Armor
+
+
+def test_builds_at_the_border():
+    pen = {"lethality", "armor_pen_pct", "magic_pen", "magic_pen_pct"}
+    assert "lethality" in used(["3", "6"]) and "armor" not in used(["3", "6"])       # one damage, one tank item
+    assert "armor_pen_pct" in used(["1", "10"]) and "mr" not in used(["10"])         # Wit's End is no tank item
+    assert not pen & used(["11", "9"]) and not pen & used(["11"])                    # Moonstone Renewer: a healer
+    assert "heal_shield" in used(["11"])
+    assert {"ad", "ap", "magic_pen"} <= used(["12", "4"])                            # a hybrid keeps both
+    assert S.pick(["Might Shard", "Ability Power Shard", "Armor Shard"], used(["12", "4"])).best == [0]
 
 
 def test_the_best_shard_for_each_build():
