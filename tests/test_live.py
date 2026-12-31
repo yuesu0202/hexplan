@@ -170,6 +170,27 @@ def test_feed_parse_finds_me_champion_items_and_teams():
     assert st.result is None and st.augments == [] and st.game_mode == "KIWI"
 
 
+def test_champion_found_from_the_shown_name_in_any_client_language():
+    """A real NA game (Seraphine, Chinese client): the internal name did not match, and the shown name 瑟菈纷 was
+    compared with English names only, so the champion stayed unknown for the whole game."""
+    from types import SimpleNamespace
+
+    from hexplan.live.feed import _champion_id
+
+    st = SimpleNamespace(champions={"147": "Seraphine", "145": "Kai'Sa", "36": "Dr. Mundo"},
+                         champion_info={"147": {"ddragon_id": "Seraphine"}, "145": {"ddragon_id": "Kaisa"},
+                                        "36": {"ddragon_id": "DrMundo"}},
+                         champion_names={"zh_my": {"147": "瑟菈纷"}, "zh_cn": {"147": "星籁歌姬"}})
+    assert _champion_id({"rawChampionName": "", "championName": "瑟菈纷"}, st) == "147"
+    assert _champion_id({"rawChampionName": "game_character_displayname_Unexpected", "championName": "星籁歌姬"},
+                        st) == "147"
+    assert _champion_id({"rawChampionName": "", "rawSkinName": "game_character_skin_displayname_Seraphine_1"},
+                        st) == "147"
+    assert _champion_id({"championName": "KAISA"}, st) == "145"            # punctuation and case ignored
+    assert _champion_id({"rawChampionName": "game_character_displayname_DrMundo"}, st) == "36"
+    assert _champion_id({"championName": "Someone New"}, st) is None
+
+
 def test_feed_parse_result_and_augment_fields():
     d = _feed(events={"Events": [{"EventName": "GameEnd", "Result": "Win"}]})
     d["activePlayer"]["augments"] = [{"displayName": "Eureka"}, {"id": 1234}]

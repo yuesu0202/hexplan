@@ -11,6 +11,7 @@ The certificate is Riot's self-signed one for 127.0.0.1, so verification is off 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,7 @@ class GameState:
     enemies: list[str] = field(default_factory=list)
     enemy_items: list[tuple[str, list[str]]] = field(default_factory=list)   # (champion id, items held)
     dead: bool = False                          # you can buy only while dead or at the start (ARAM)
+    champion_raw: str = ""                      # rawChampionName, to log when the champion is not recognized
 
 
 class Feed:
@@ -60,16 +62,33 @@ class Feed:
             return None
 
 
+def _norm(text: str) -> str:
+    """Lower case, letters and digits only (Kai'Sa, Dr. Mundo, Nunu & Willump; CJK characters are kept)."""
+    return re.sub(r"[\W_]+", "", (text or "").casefold())
+
+
 def _champion_id(player: dict, static) -> str | None:
-    raw = player.get("rawChampionName") or ""
-    key = raw.rsplit("_", 1)[-1].lower() if raw else ""
-    for cid, info in (static.champion_info or {}).items():
-        if key and info.get("ddragon_id", "").lower() == key:
-            return cid
-    name = (player.get("championName") or "").lower()
-    for cid, n in static.champions.items():
-        if n.lower() == name:
-            return cid
+    """The champion's numeric key: from the internal name (rawChampionName, e.g. game_character_displayname_Ahri,
+    or the skin's), else from the shown name in English or any client language. The shown name is in the
+    client's language (瑟菈纷 for Seraphine on NA's Chinese client), so English alone is not enough."""
+    keys = []
+    for field_ in ("rawChampionName", "rawSkinName"):
+        m = re.search(r"displayname_([A-Za-z0-9]+)", player.get(field_) or "")
+        if m:
+            keys.append(_norm(m.group(1)))
+    info = static.champion_info or {}
+    for key in keys:
+        for cid, x in info.items():
+            if key in (_norm(x.get("ddragon_id", "")), _norm(static.champions.get(cid, ""))):
+                return cid
+    name = _norm(player.get("championName") or "")
+    if not name:
+        return None
+    tables = [static.champions, *(static.champion_names or {}).values()]
+    for table in tables:
+        for cid, n in table.items():
+            if _norm(n) == name:
+                return cid
     return None
 
 
@@ -143,4 +162,5 @@ def parse(data: dict | None, static) -> GameState | None:
         enemy_items=[(c, [i for i in (_item_id(it, static) for it in p.get("items") or []) if i])
                      for p, c in ((p, _champion_id(p, static)) for p in players if p.get("team") != team) if c],
         dead=bool(mine.get("isDead")),
+        champion_raw=str(mine.get("rawChampionName") or ""),
     )

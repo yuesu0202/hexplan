@@ -240,6 +240,9 @@ class LiveLoop:
                       f"client language {self.rec.locale}"
                       + ("; started mid-game, so rounds are estimated from your level" if self.session.joined_late
                          else ""))
+            if not st.champion_id:     # champion names only, nothing about the players
+                self.echo(f"Champion not recognized: feed says {st.champion_name!r} ({st.champion_raw!r}).")
+                self.log.event("champion_unknown", name=st.champion_name, raw=st.champion_raw)
         if st.champion_id:
             self.rec.prepare(st.champion_id)
         if st.result and not self.ended:

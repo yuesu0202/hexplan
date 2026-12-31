@@ -33,9 +33,9 @@ S = {
                      HANS: "数字 = 比这名英雄平均胜率高低的百分点 · ",
                      HANT: "數字 = 比這名英雄平均勝率高低的百分點 · "},
     # reasons
-    "no_champion": {EN: "Champion unknown: the game's local data feed isn't answering.",
-                    HANS: "无法识别英雄：游戏的本地数据接口没有响应。",
-                    HANT: "無法辨識英雄：遊戲的本地資料介面沒有回應。"},
+    "no_champion": {EN: "Champion not recognized, so no advice (details in the Activity tab).",
+                    HANS: "没能识别你的英雄，所以无法推荐（详情见「动态」）。",
+                    HANT: "沒能辨識你的英雄，所以無法推薦（詳情見「動態」）。"},
     "no_data": {EN: "No data for these augments on this champion.",
                 HANS: "这名英雄没有这些海克斯的数据。", HANT: "這名英雄沒有這些海克斯的資料。"},
     "reroll": {EN: "All of them are below this champion's average: consider a reroll.",

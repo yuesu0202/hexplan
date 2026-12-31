@@ -34,6 +34,8 @@ The first version as a Windows app: hexplan.exe, with no Python, uv or Git neede
   - "Picked: X" with that augment's plan;
   - offers that come back after a death are no longer counted as picks;
   - stat anvils are ignored.
+- **Champion recognized from its Chinese name** too: on NA's Chinese client one game (Seraphine) went without
+  any advice because only English names were compared.
 
 ## 0.1.0
 
