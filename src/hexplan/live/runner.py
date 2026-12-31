@@ -30,7 +30,7 @@ import numpy as np
 from . import i18n
 from . import layout as L
 from .engine import format_text
-from .match import AugmentMatcher, is_stat_shard, normalize
+from .match import AugmentMatcher, is_stat_shard, normalize, split_ids
 
 TICK_S = 0.35
 FEED_S = 1.0
@@ -56,6 +56,8 @@ def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatc
         aid, sim = matcher.match(text) if text else (None, 0.0)
         reads.append({"text": text, "conf": round(conf, 3), "augment_id": aid, "similarity": round(sim, 1),
                       "shard": is_stat_shard(text)})
+    for r, aid in zip(reads, matcher.settle([r["augment_id"] for r in reads])):
+        r["augment_id"] = aid
     return reads
 
 
@@ -578,7 +580,7 @@ def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, s
     from . import icons
 
     threading.Thread(target=icons.prefetch, args=(data_root, rec.static), name="hexplan-icons", daemon=True).start()
-    matcher = AugmentMatcher(rec.mayhem_names())
+    matcher = AugmentMatcher(rec.mayhem_names(), rec.rarities())
     reader = Reader()
     live_dir = data_root / "live"
     layout_path = live_dir / "layout.json"
@@ -664,7 +666,7 @@ def read_images(paths: list[Path], data_root: Path, champion: str | None = None,
     from ..show import find_champion
 
     rec = Recommender(data_root)
-    matcher = AugmentMatcher(rec.mayhem_names())
+    matcher = AugmentMatcher(rec.mayhem_names(), rec.rarities())
     reader = Reader()
     layout_path = data_root / "live" / "layout.json"
     layout = L.load(layout_path)
@@ -694,7 +696,7 @@ def read_images(paths: list[Path], data_root: Path, champion: str | None = None,
                     how += f"; saved to {layout_path}"
         echo(f"== {path.name} ({w}x{h}): read with {how}")
         for pos, r in zip(("card 1", "card 2", "card 3", "card 4"), reads):
-            name = rec.static.augments.get(r["augment_id"] or "", {}).get("name", "-")
+            name = " / ".join(rec.static.augments.get(a, {}).get("name", "-") for a in split_ids(r["augment_id"] or ""))
             echo(f"  {pos:<6} read {r['text']!r} (ocr {r['conf']:.2f}) -> {name} (similarity {r['similarity']:.0f})")
         if not ids:
             echo("  No augment offer recognised in this image.")
