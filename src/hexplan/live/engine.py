@@ -32,6 +32,8 @@ def tier(score: float | None) -> str:
 
 
 class Recommender:
+    show_numbers = False       # the setting; the live loop keeps it up to date
+
     def __init__(self, data_root: Path):
         self.data_root = data_root
         self.static = load_static(data_root / "static")
@@ -182,7 +184,7 @@ class Recommender:
         """The panel's plan lines in its language, and for each line the items it names (for their pictures). The
         items are found while the names are still English, so the match does not depend on the translation."""
         text, pics = [], []
-        for ln in i18n.short_plan(lines, **kw):
+        for ln in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
             ln = i18n.plan_line(ln, self.lang, self.augment_by_english, self.champion_by_english)
             pics.append(icons.find_items(ln, getattr(self, "item_ids", {})))
             text.append(self.localize(ln))
@@ -219,7 +221,7 @@ class Recommender:
         links: list[str] = []
         for h in held:
             for ln in self._plan_lines(cid, h, items, feats):
-                plain = not ln.startswith(i18n.ITEM_HEADS + i18n.MATCHUP_HEADS + (i18n.WEAKER_HEAD, "Skills:"))
+                plain = not ln.startswith(i18n.OTHER_HEADS)
                 built = any(self.static.item_name(i) in ln for i in items or [])
                 plain = plain and "only take it if" not in ln      # advice for choosing; it is taken now
                 if plain and not built and ln not in links:
@@ -269,7 +271,7 @@ class Recommender:
                 c["combos"] = self._held_combos(cid, c["augment_id"], held)
                 c["hints"] = [self._combo_text(x) for x in c["combos"]]
             if c["augment_id"]:
-                note = i18n.item_note(self._plan_lines(cid, c["augment_id"], items, feats))
+                note = i18n.item_note(self._plan_lines(cid, c["augment_id"], items, feats), self.show_numbers)
                 if note:
                     c["item_note"] = self.localize(i18n.plan_line(note, self.lang, self.augment_by_english))
         out["best"] = res["best"]

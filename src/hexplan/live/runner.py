@@ -422,7 +422,7 @@ class LiveLoop:
         st = self.state
         cid = self.champion or st.champion_id
         key = (cid, tuple(st.items), tuple(self.session.held), tuple((c, tuple(i)) for c, i in st.enemy_items),
-               self.rec.locale)
+               self.rec.locale, self.show_numbers)
         if key == self.shop_key and not (self.hidden and self.shop_on):
             return
         changed = key != self.shop_key
@@ -492,6 +492,7 @@ class LiveLoop:
     def tick(self) -> float:
         """Returns how long to wait before the next tick."""
         now = self.clock()
+        self.rec.show_numbers = self.show_numbers
         try:
             self._poll_feed(now)
         except Exception:                 # a feed problem must not stop the card reading

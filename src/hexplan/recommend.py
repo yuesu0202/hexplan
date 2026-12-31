@@ -6,7 +6,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from .item_groups import can_add
+from .item_groups import can_add, with_finished
 from .model import Model, score_offers
 from .show import latest_dir
 from .sources import read_csv, read_json
@@ -118,6 +118,9 @@ def _two(static: StaticData, options: list[dict]) -> list[dict]:
 BUILD_TAGS = frozenset({"ap", "ad", "attack_speed", "crit", "on_hit", "pen", "resists", "mana", "dot"})
 AUG_GROUP_MARGIN = 0.15     # a group must fit the augment this much better than the default one to replace it
 AUG_GROUP_MIN_SHARE = 0.15  # ... and be played at least this share as often as the most played one
+AUG_BUILD_LIMIT = 2.0       # points, as shown: an augment's text may put a build first that wins this much less
+HELD_RATIO = 2.0            # an item belongs to the build in which it is taken at least this much more often ...
+HELD_MIN_PICK = 0.02        # ... and by at least this share of its players
 POPULAR_GAP = 0.02          # warn about the most played group when it wins this much less than the one shown first
 
 
@@ -167,18 +170,38 @@ def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[s
     return best if best != top and fits[best] - fits[top] >= AUG_GROUP_MARGIN else None
 
 
+def build_gap(best: list[dict], rows: list[dict]) -> float:
+    """How many win-rate points `rows` wins less than `best`, to the decimal the panel shows. An average over all
+    augments (nobody publishes builds per augment), and a point estimate: the data gives no range for builds, and
+    from their game counts it is typically good to about +-0.7 points."""
+    return round((_f(best[0].get("group_lift")) - _f(rows[0].get("group_lift"))) * 100, 1)
+
+
+def holds_build(best: list[dict], rows: list[dict], held: set[str]) -> bool:
+    """Has the player started the `best` build rather than `rows`? One item that clearly belongs to it is enough (a
+    finished item is a fifth of a build, and a held core item already means "finish the core"), unless they hold
+    more items of the other one."""
+    a, b = build_items(best), build_items(rows)
+    count = lambda x, y: sum(x.get(i, 0.0) >= max(HELD_MIN_PICK, HELD_RATIO * y.get(i, 0.0)) for i in held)
+    n_best, n_rows = count(a, b), count(b, a)
+    return n_best > 0 and n_best >= n_rows
+
+
 def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[str] | None = None,
                aug: dict[str, float] | None = None, avoid: set[str] | None = None) -> list[str]:
     """Item advice from arammeta's item groups (a core pair and the best next items after it). With the items
-    owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it.
-    With the augment's mechanics tags (`aug`) and no core committed yet: the group that fits the augment, if one
-    clearly does; with a core held, a next item that shares the augment's tags is moved first."""
+    owned: the group whose core you hold -> the next item you don't have yet; a core you half hold -> finish it,
+    unless it is more than AUG_BUILD_LIMIT weaker than the best one and you hold as many items of that.
+    With the augment's mechanics tags (`aug`) and no build started yet: the group that fits the augment, if one
+    clearly does; when it wins more than AUG_BUILD_LIMIT less than the best one, it comes second as an alternative;
+    with a core held, a next item that shares the augment's tags is moved first."""
     from . import features as F
 
     name = static.item_name
     pp = lambda o: f"{name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
     ranked = ranked_groups(groups)
     have = set(owned or [])
+    mine = with_finished(static, have, {i for rows in groups.values() for i in build_items(rows)})
     build_tags = set(aug or {}) & BUILD_TAGS
     fits_aug = lambda o: bool(build_tags & set(F.item_profile(static, o["option_item"])))
     core_of = lambda rows: [i for i in rows[0]["core"].split("+") if i]
@@ -205,7 +228,9 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         for rows in ranked:
             core = core_of(rows)
             missing = [i for i in core if i not in have]
-            if missing and len(missing) < len(core) and can_add(static, missing, have):
+            left = (not complete and build_gap(ranked[0], rows) > AUG_BUILD_LIMIT
+                    and can_add(static, core_of(ranked[0]), have) and holds_build(ranked[0], rows, mine))
+            if missing and len(missing) < len(core) and can_add(static, missing, have) and not left:
                 return [f"Finish the core ({rows[0]['group_name']}): {' + '.join(name(i) for i in missing)}"
                         + then(rows, have | set(core))]
         if complete:                       # built, and nothing in the data to add to it
@@ -214,10 +239,14 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         ranked = ranked_groups(groups)
     lines = []
     key = augment_group(groups, static, aug)
+    if key and holds_build(ranked[0], groups[key], mine):
+        key = None
     if key:
-        g = groups[key][0]
-        core = " + ".join(name(i) for i in g["core"].split("+") if i)
-        lines.append(f"Items for this augment ({g['group_name']}): {core}"
+        g, gap = groups[key][0], build_gap(ranked[0], groups[key])
+        alternative = gap > AUG_BUILD_LIMIT
+        head = (f"Alternative for this augment ({g['group_name']}, {gap:.1f} points weaker on average)" if alternative
+                else f"Items for this augment ({g['group_name']})")
+        lines.append(f"{head}: {' + '.join(name(i) for i in core_of(groups[key]))}"
                      + then(groups[key], have | set(core_of(groups[key]))))
         ranked = [rs for rs in ranked if rs is not groups[key]]
     shown = ranked[:2 - len(lines)]
@@ -226,6 +255,8 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         core = " + ".join(name(i) for i in g["core"].split("+") if i)
         lines.append(f"Items ({g['group_name']}): {core}"
                      + then(rows, have | set(core_of(rows))))
+    if key and alternative:
+        lines.reverse()                    # the best build first
     popular = max(groups.values(), key=lambda rs: _f(rs[0]["group_games"])) if groups else None
     if shown and popular is not None and popular not in shown and (key is None or popular is not groups[key]):
         gap = _f(shown[0][0].get("group_lift")) - _f(popular[0].get("group_lift"))
@@ -256,7 +287,7 @@ def build_items(rows: list[dict]) -> dict[str, float]:
     is taken."""
     items = {i: 1.0 for i in rows[0]["core"].split("+") if i}
     for o in rows:
-        items[o["option_item"]] = items.get(o["option_item"], 0.0) + float(o["option_pick"] or 0)
+        items[o["option_item"]] = items.get(o["option_item"], 0.0) + _f(o.get("option_pick", ""))
     return items
 
 
@@ -347,7 +378,8 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
             lines.append(f"- Skills: max {o['max_order']} (most played, {float(o['win']) * 100:.1f}% over "
                          f"{o['games']} games, CN server); usual order {seqs.get(o['max_order'], '?')}")
     lines.append("- Not in public data: measured results of items or skill order with this specific augment (the "
-                 "item links above are explicit; \"for this augment\" is a match of its text with item stats)"
+                 "item links above are explicit; \"for this augment\" is a match of its text with item stats, and how "
+                 "much weaker an alternative is, is an average over all augments)"
                  + (", or against this enemy team (the enemy lines are rules)." if mu_lines else "."))
     return lines
 
