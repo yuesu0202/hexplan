@@ -142,6 +142,13 @@ than crit (Yun Tal + Runaan's, 75k games). When the most played group isn't amon
 names it as "popular but weaker". Lift is observational: players who choose a build differ in more than the
 build.
 
+Stat shards (`stat_shards.py`, 2026-12-31; not shown in the overlay yet). A Stat Anvil offers shards of one random
+tier. The rule: among the shards whose stats the build uses (at least half of its finished items give the stat;
+penetration by damage type; resists for tanks, by the enemy team's damage), the one worth the most gold by the LoL
+wiki's values. No win rates exist for shards. Critical damage has no gold value there, so it is named but not ranked.
+Silver and gold shards have the same titles: the answer counts only when it is the same for both, and any title that
+is not exactly known means no answer. Before it is shown, the card positions need real screenshots.
+
 Enemy team (`matchup.py`, 2026-12-29). The statistics rank items across all games, whatever the enemies. Live
 Client Data lists every player's champion and items, so these rules adjust the advice for this game:
 - Defense: each enemy's damage type comes from its items. Once it holds two finished items, those decide; before
