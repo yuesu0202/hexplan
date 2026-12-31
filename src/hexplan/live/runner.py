@@ -46,6 +46,7 @@ RESHOW_S = 2.5          # a click hid the panel but the offer is still up after 
 AFTER_PICK_S = 8.0      # how long the "Picked: X" panel with that augment's plan stays up
 SHOP_START_S = 60.0     # the shop panel shows during the first minute (everyone buys at the start) ...
 SHOP_AFTER_RESPAWN_S = 12.0   # ... while dead, and this long after respawning (still in the fountain)
+STATE_OLD_S = 10.0      # no answer from the game for this long: being dead back then no longer shows the item panel
 
 
 def read_cards(img: np.ndarray, boxes: list[L.Box], reader, matcher: AugmentMatcher) -> list[dict]:
@@ -218,6 +219,7 @@ class LiveLoop:
         self.item_panel = True          # the app's setting: show the item panel while you can buy
         self.was_dead = False
         self.alive_until = -1e9
+        self.state_at = -1e9            # when the game last answered
 
     # --- pieces of a tick ---
     def _poll_feed(self, now: float) -> None:
@@ -257,10 +259,10 @@ class LiveLoop:
                            unknown_picks=self.session.unknown_picks)
             self.echo(f"Game over: {st.result}. Held: "
                       + (", ".join(self.rec.display_name(h) for h in self.session.held) or "none recorded"))
-        if self.was_dead and not st.dead:
+        if self.was_dead and not st.dead and now - self.state_at <= STATE_OLD_S:
             self.alive_until = now + SHOP_AFTER_RESPAWN_S
         self.was_dead = st.dead
-        self.state = st
+        self.state, self.state_at = st, now
 
     def _read(self, win) -> tuple[tuple | None, list[dict], int]:
         boxes3 = self.layout.boxes(win.width, win.height, 3)
@@ -404,7 +406,7 @@ class LiveLoop:
     def can_buy(self, now: float) -> bool:
         """ARAM: you can buy only at the start and while dead (and in the fountain right after respawning)."""
         st = self.state
-        if st is None or self.ended or st.result:
+        if st is None or self.ended or st.result or now - self.state_at > STATE_OLD_S:
             return False
         return st.dead or st.game_time < SHOP_START_S or now < self.alive_until
 

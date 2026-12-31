@@ -469,6 +469,38 @@ def test_item_panel_while_you_can_buy(tmp_path):
     assert posts[-1] == ("show", None)
 
 
+def test_item_panel_goes_when_the_game_stops_answering(tmp_path):
+    clock, rec, posts = Clock(), Rec(), []
+    feed = Feed(clock)
+    answer, up, dead = feed.fetch, {"yes": True}, {"yes": True}
+
+    def fetch():
+        d = answer()
+        d["gameData"]["gameTime"] = 300 + clock.t
+        d["allPlayers"][0]["isDead"] = dead["yes"]
+        return d if up["yes"] else None
+
+    feed.fetch = fetch
+    rec.shop = lambda *a, **k: {"shop": True, "lang": "en", "champion": "Ahri", "panel_plan": ["x"], "plan": ["x"]}
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    post=lambda *m: posts.append(m[0]), echo=lambda s: None, feed=feed, grabber=Screen(),
+                    window_fn=lambda: WIN, foreground_fn=lambda w: True, clock=clock)
+    _run(loop, clock, 5)
+    up["yes"] = False
+    _run(loop, clock, 9)
+    assert posts == ["show"]                                  # a short gap doesn't matter
+    _run(loop, clock, 20)
+    assert posts == ["show", "hide"]
+    up["yes"] = True
+    _run(loop, clock, 23)
+    assert posts == ["show", "hide", "show"]
+    up["yes"] = False
+    _run(loop, clock, 60)
+    up["yes"], dead["yes"] = True, False                       # respawned some time in between: not in the fountain now
+    _run(loop, clock, 63)
+    assert posts == ["show", "hide", "show", "hide"]
+
+
 def test_language_change_redraws_the_offer_panel_once_without_logging_it_again(tmp_path):
     clock, screen, rec = Clock(), Screen(), Rec()
     posts = []
