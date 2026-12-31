@@ -18,6 +18,7 @@ class Settings:
     opacity: float = 0.95
     save_frames: bool = False          # diagnostic screenshots of the card area, kept on this computer
     item_panel: bool = True            # the item panel while you can buy
+    card_labels: bool = True           # the tier word on each augment card
     check_updates: bool = True
 
     @classmethod

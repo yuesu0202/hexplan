@@ -89,6 +89,8 @@ T = {
     "language": {EN: "Language (window and panels)", HANS: "语言（窗口和面板）", HANT: "語言（視窗和面板）"},
     "numbers": {EN: "Show win-rate numbers instead of tiers", HANS: "显示胜率数字（而不是评级）",
                 HANT: "顯示勝率數字（而非評級）"},
+    "card_labels": {EN: "Tier labels on the augment cards", HANS: "在海克斯卡片上显示评级",
+                    HANT: "在海克斯卡片上顯示評級"},
     "item_panel": {EN: "Item panel while you can buy (dead or at the start)", HANS: "可购买时显示出装面板（阵亡或开局）",
                    HANT: "可購買時顯示出裝面板（陣亡或開局）"},
     "opacity": {EN: "Panel opacity", HANS: "面板不透明度", HANT: "面板不透明度"},
@@ -390,6 +392,7 @@ class App:
             self.loop.show_numbers = s.show_numbers
             self.loop.save_frames = s.save_frames
             self.loop.item_panel = s.item_panel
+            self.loop.card_labels = s.card_labels
             before = self.loop.rec.locale
             self.loop.rec.set_forced_locale(None if s.language == "auto" else s.language)
             if self.loop.rec.locale != before:

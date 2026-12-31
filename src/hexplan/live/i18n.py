@@ -140,6 +140,17 @@ def t(key: str, lg: str, **kw) -> str:
     return entry.get(lg, entry[EN]).format(**kw)
 
 
+LABEL = {     # the label on a card: tier words only, never numbers
+    "pick": {EN: "Pick", HANS: "首选", HANT: "首選"},
+    "unsure": {EN: "unsure", HANS: "不确定", HANT: "不確定"},
+}
+
+
+def label_text(tier: str, pick: bool, lg: str) -> str:
+    word = LABEL["unsure"].get(lg, LABEL["unsure"][EN]) if tier == "unsure" else tier_word(tier, lg)
+    return f"{LABEL['pick'].get(lg, LABEL['pick'][EN])} · {word}" if pick else word
+
+
 def tier_word(tier: str, lg: str) -> str:
     entry = TIER.get(tier)
     return entry.get(lg, entry[EN]) if entry else tier

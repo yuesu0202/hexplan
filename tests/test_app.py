@@ -12,8 +12,10 @@ def test_settings_round_trip_and_bad_values(tmp_path):
     p = tmp_path / "settings.json"
     s = Settings.load(p)                                  # no file: defaults
     assert s.language == "auto" and s.show_numbers is False and s.item_panel is True
-    s.language, s.opacity = "zh_my", 0.8
+    assert s.card_labels is True
+    s.language, s.opacity, s.card_labels = "zh_my", 0.8, False
     s.save(p)
+    assert Settings.load(p).card_labels is False
     assert Settings.load(p).language == "zh_my" and Settings.load(p).opacity == 0.8
     p.write_text(json.dumps({"language": "klingon", "opacity": 7, "unknown": 1}), encoding="utf-8")
     s = Settings.load(p)
@@ -246,7 +248,7 @@ def test_paused_loop_does_not_tick():
     from hexplan.live.runner import run_loop
 
     ticks, stop = [], threading.Event()
-    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "stop_mouse": lambda self: None,
+    loop = type("L", (), {"tick": lambda self: ticks.append(1) or 0.01, "pause": lambda self: None,
                          "on_error": None})()
     t = threading.Thread(target=run_loop, args=(loop, stop), kwargs={"paused": lambda: True})
     t.start()

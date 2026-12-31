@@ -3,6 +3,7 @@
 tkinter (in the standard library), so no extra GUI dependency. The window sits right of the cards, can be dragged,
 hides on right-click and whenever no offer is on screen or the game isn't in front. "Data: AramMeta" is a
 clickable link to the champion's arammeta page next to the numbers, as arammeta's data terms ask.
+Each card can also carry a small label with its tier word (CardLabels): clicks go through it to the game.
 Other threads talk to it only through post(); tkinter itself runs on the main thread.
 """
 
@@ -28,6 +29,7 @@ WIDTH_H = 0.30          # window width as a share of the game window height
 MIN_WIDTH = 240
 ICON_W = 0.085       # item picture size as a share of the panel width (about 28 px at 1080p)
 GWL_EXSTYLE = -20
+WS_EX_TRANSPARENT, WS_EX_LAYERED = 0x20, 0x80000      # together: mouse clicks go to the window below
 WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = -1
@@ -66,6 +68,75 @@ def placement(cards_right: int | None, left: int, width: int, height: int) -> tu
     return left + cards_right + margin, w
 
 
+class CardLabels:
+    """The tier word on each card: one small window per card. Clicks go through them (WS_EX_LAYERED |
+    WS_EX_TRANSPARENT) and they never take focus. If Windows does not confirm that, no label is shown."""
+
+    STYLE = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+
+    def __init__(self, tk, count: int = 4):
+        self.tk = tk
+        self.slots: list[tuple] = []             # (toplevel, label, window handle)
+        if sys.platform != "win32":
+            return
+        for _ in range(count):                   # made at the start, not over a running game
+            try:
+                self.slots.append(self._make())
+            except Exception:                    # all cards or none
+                self.slots = []
+                return
+
+    def _make(self) -> tuple:
+        top = self.tk.Toplevel()
+        top.overrideredirect(True)
+        top.geometry("1x1+-32000+-32000")        # off screen: Tk makes the real window only when it is first mapped
+        top.attributes("-topmost", True)
+        top.attributes("-alpha", 0.95)           # before the styles below: Tk writes the window's styles itself
+        lbl = self.tk.Label(top, bd=0, padx=0, pady=0, highlightthickness=1)
+        lbl.pack(fill="both", expand=True)
+        top.update_idletasks()
+        hwnd = int(top.wm_frame(), 16)
+        self._pass_clicks(hwnd)
+        _user32()[0].ShowWindow(hwnd, SW_HIDE)
+        return top, lbl, hwnd
+
+    def _pass_clicks(self, hwnd: int) -> bool:
+        _, get, set_ = _user32()
+        if get(hwnd, GWL_EXSTYLE) & self.STYLE != self.STYLE:
+            set_(hwnd, GWL_EXSTYLE, get(hwnd, GWL_EXSTYLE) | self.STYLE)
+        need = self.STYLE & ~WS_EX_TOPMOST       # Windows keeps that one itself
+        return get(hwnd, GWL_EXSTYLE) & need == need
+
+    def show(self, labels: list[dict], below: int | None = None) -> None:
+        """below: the panel's window handle, so the panel stays on top where the two meet."""
+        for i, (top, lbl, hwnd) in enumerate(self.slots):
+            if i >= len(labels) or not self._pass_clicks(hwnd):
+                _user32()[0].ShowWindow(hwnd, SW_HIDE)
+                continue
+            x0, y0, x1, y1 = labels[i]["box"]
+            bg, fg = label_colors(labels[i])
+            lbl.configure(text=labels[i]["text"], bg=bg, fg=fg, highlightbackground=fg,
+                          font=("Segoe UI", -label_font(y1 - y0), "bold"))           # negative: pixels
+            top.geometry(f"{x1 - x0}x{y1 - y0}+{x0}+{y0}")
+            top.update_idletasks()
+            _user32()[0].SetWindowPos(hwnd, below or HWND_TOPMOST, x0, y0, x1 - x0, y1 - y0,
+                                      SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            top.update_idletasks()               # paint the new text now
+
+    def hide(self) -> None:
+        for _, _, hwnd in self.slots:
+            _user32()[0].ShowWindow(hwnd, SW_HIDE)
+
+
+def label_colors(label: dict) -> tuple[str, str]:
+    """(background, text): the best pick is a filled green label, the others dark ones."""
+    return (VERDICT_COLOR["best"], BG) if label["pick"] else (BG, TIER_COLOR.get(label["tier"], FG))
+
+
+def label_font(height: int) -> int:
+    return max(9, int(0.58 * height))
+
+
 class Overlay:
     def __init__(self):
         import tkinter as tk
@@ -81,6 +152,7 @@ class Overlay:
             pass
         self.root.configure(bg=BG)
         self._hwnd = self._no_activate()
+        self.labels = CardLabels(tk)
         self._hide()
         self.frame = tk.Frame(self.root, bg=BG, padx=10, pady=8)
         self.frame.pack(fill="both", expand=True)
@@ -111,12 +183,21 @@ class Overlay:
             return None
 
     def _hide(self) -> None:
+        self._up = False
+        self.labels.hide()
         if self._hwnd:
             _user32()[0].ShowWindow(self._hwnd, SW_HIDE)
         else:
             self.root.withdraw()
 
+    def _show_labels(self, labels: list[dict]) -> None:
+        try:
+            self.labels.show(labels if self._up else [], self._hwnd)      # none after a right-click hid the panel
+        except Exception:                        # a label must never stop the panel
+            self.labels.hide()
+
     def _reveal(self, x: int, y: int, w: int, h: int) -> None:
+        self._up = True
         if self._hwnd:
             # Position through Windows: Tk doesn't move a window it didn't map itself.
             _user32()[0].SetWindowPos(self._hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
@@ -144,6 +225,9 @@ class Overlay:
                 kind = msg[0]
                 if kind == "show":
                     self._show(*msg[1:])
+                    self._show_labels(msg[1].get("labels") or [])
+                elif kind == "labels":
+                    self._show_labels(msg[1])
                 elif kind == "hide":
                     self._hide()
                 elif kind == "call":                     # run a function on the Tk thread (settings window)
