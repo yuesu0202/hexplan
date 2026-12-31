@@ -57,8 +57,8 @@ S = {
                  HANT: "有評分的卡片在這名英雄上都偏弱；很接近，這個更合適。"},
     "only_weak": {EN: "Weak on this champion; there is no score for the other cards.",
                   HANS: "这名英雄用它偏弱；其他卡片没有评分。", HANT: "這名英雄用它偏弱；其他卡片沒有評分。"},
-    "no_score": {EN: "Couldn't score this offer (see data/live/errors.log).",
-                 HANS: "无法评分（见 data/live/errors.log）。", HANT: "無法評分（見 data/live/errors.log）。"},
+    "no_score": {EN: "Couldn't score this offer (see live/errors.log in the data folder).",
+                 HANS: "无法评分（见数据文件夹中的 live/errors.log）。", HANT: "無法評分（見「開啟資料夾」中的 live/errors.log）。"},
     "picked": {EN: "Picked: {name}", HANS: "已选：{name}", HANT: "已選：{name}"},
     "shop": {EN: "Items", HANS: "出装建议", HANT: "出裝建議"},
     "shop_foot": {EN: "shown while you can buy (dead or at the start) · right-click to hide",
@@ -148,6 +148,10 @@ def tier_word(tier: str, lg: str) -> str:
 def combo_tag(tags: list[str], lg: str) -> str:
     words = [COMBO_TAG[x].get(lg, COMBO_TAG[x][EN]) if x in COMBO_TAG else x for x in tags]
     return "/".join(words) or {EN: "listed", HANS: "收录", HANT: "收錄"}[lg]
+
+
+# What "Upgrade X" augments name that is an item effect, not an item (items are localized by the caller)
+EFFECTS = {"Immolate": {HANS: "献祭", HANT: "獻祭"}}
 
 
 def archetype(group: str, lg: str) -> str:
@@ -252,15 +256,16 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Skills: max (\S+), order (\S+)", line)
     if m:
         return P("skills", max=m[1], seq=m[2])
+    effect = lambda name: EFFECTS.get(name, {}).get(lg, name)
     m = re.match(r"This augment upgrades (.+?): build (.+?)(?:, in \d|$)", line)
     if m:
-        return P("upgrade_build", what=m[1], item=ors(m[2].replace(" (or ", " or ").rstrip(")")))
+        return P("upgrade_build", what=effect(m[1]), item=ors(m[2].replace(" (or ", " or ").rstrip(")")))
     m = re.match(r"This augment upgrades (.+?): in ", line)
     if m:
         return P("upgrade", item=m[1])
     m = re.match(r"This augment upgrades (.+?),? which is not among", line)
     if m:
-        return P("upgrade_rare", item=m[1])
+        return P("upgrade_rare", item=effect(m[1]))
     m = re.match(r"Quest requirement: build (.+?)(?: \((?:in |not among).*)?\.$", line)
     if m:
         return P("quest", item=m[1])

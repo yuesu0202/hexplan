@@ -159,7 +159,8 @@ Build the Windows app: `uv sync --extra live --extra build`, then `uv run python
 `dist/hexplan/hexplan.exe` and the portable zip, and checks the exe with `--selftest`.
 
 Release: add the version to `CHANGELOG.md` and `pyproject.toml` / `src/hexplan/__init__.py`, then push a tag
-`vX.Y.Z`. GitHub Actions runs the tests, builds the zip and creates a **draft** release for review.
+`vX.Y.Z`. GitHub Actions runs the tests, builds the zip and creates a **draft** release for review. It stops if the
+tag is not the version in `__init__.py`; a tag with a suffix (`v0.6.0-beta.1`) becomes a pre-release.
 
 ### Commands
 

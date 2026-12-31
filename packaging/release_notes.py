@@ -1,4 +1,5 @@
-"""Release notes for one version: its CHANGELOG.md section, unwrapped, plus how to install.
+"""Release notes for one version: its CHANGELOG.md section, unwrapped, plus how to install. Stops if the version is
+not the one in the code: the zip and the app's update check use that one.
 
     python packaging/release_notes.py 0.5.0 > notes.md
 
@@ -12,6 +13,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from hexplan import __version__  # noqa: E402
 
 INSTALL = """## Install
 
@@ -55,6 +59,8 @@ def unwrap(lines: list[str]) -> str:
 
 
 def notes(version: str, changelog: str) -> str:
+    if version != __version__:
+        raise SystemExit(f"The tag says {version}, but src/hexplan/__init__.py says {__version__}")
     body = unwrap(section(changelog, version))
     if not body:
         raise SystemExit(f"CHANGELOG.md has no section for {version}")

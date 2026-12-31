@@ -519,6 +519,33 @@ def test_stat_anvil_is_not_an_offer_and_clipped_chinese_titles_need_a_near_exact
     assert best_reading([(part4, 4), (good3, 3)])[0] == ("1", "2", "3")
 
 
+def test_upgrade_lines_name_the_effect_and_the_item_only_once(tmp_path):
+    from hexplan.live import i18n
+    from hexplan.recommend import plan
+
+    rare = "This augment upgrades Immolate, which is not among this champion's usual items (Sunfire Aegis): x"
+    build = "This augment upgrades Immolate: build Sunfire Aegis, in 2% of this champion's games"
+    assert i18n.plan_line(build, i18n.HANS) == "这个海克斯会强化献祭：出Sunfire Aegis。"
+    assert i18n.plan_line(build, i18n.HANT) == "這個海克斯會強化獻祭：出Sunfire Aegis。"
+    assert i18n.plan_line(rare, i18n.HANS).startswith("这个海克斯会强化献祭，但它不是")
+    assert i18n.plan_line(build.replace("Immolate", "Sheen"), i18n.HANS).startswith("这个海克斯会强化Sheen：")
+    item = lambda name, desc="": {"name": name, "total": 3000, "into": [], "desc": desc, "purchasable": True}
+    st = StaticData(items={"1": item("Thornmail"), "2": item("Sunfire Aegis", "Immolate"),
+                           "3": item("Hollow Radiance", "Immolate")},
+                    augments={"7": {"name": "Upgrade Thornmail"}, "8": {"name": "Upgrade Immolate"}})
+    first = lambda aid: plan("22", aid, st, tmp_path, None)[0]
+    assert first("7") == ("- This augment upgrades Thornmail, which is not among this champion's usual items: "
+                          "only take it if you plan to build it.")
+    assert "usual items (Sunfire Aegis, Hollow Radiance): only" in first("8")
+    am = tmp_path / "processed" / "arammeta" / "16.24"                # the statistics can list an item twice
+    am.mkdir(parents=True)
+    (am / "manifest.json").write_text("{\"patch\": \"16.24\"}", encoding="utf-8")
+    (am / "champion_items.csv").write_text("champion_id,kind,items,pick,lift\n22,item,1,0.17,0.01\n"
+                                           "22,item,1,0.17,0.01\n22,item,2,0.1,0.01\n22,item,3,0.05,0.01\n",
+                                           encoding="utf-8")
+    assert first("7").startswith("- This augment upgrades Thornmail: build Thornmail, in 17%")
+
+
 def test_upgrade_links_cover_components_and_item_effects():
     from hexplan.recommend import upgrade_items
 

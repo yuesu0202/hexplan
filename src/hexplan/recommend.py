@@ -341,15 +341,16 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         what = static.item_name(ups[0]) if len(ups) == 1 else label
         if fits:
             r = fits[0]
-            other = next((o["items"] for o in fits[1:] if can_add(static, [o["items"]], [r["items"]])), None)
+            other = next((o["items"] for o in fits[1:] if o["items"] != r["items"]
+                          and can_add(static, [o["items"]], [r["items"]])), None)
             alt = f" (or {static.item_name(other)})" if other else ""
             lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}, in "
                          f"{float(r['pick']) * 100:.0f}% of this champion's games, lift "
                          f"{float(r['lift']) * 100:+.1f} pp.")
         elif not rows:
-            lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items "
-                         f"({', '.join(static.item_name(i) for i in ups[:3])}): only take it if you plan to "
-                         "build it.")
+            which = f" ({', '.join(static.item_name(i) for i in ups[:3])})" if len(ups) > 1 else ""
+            lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items{which}: "
+                         "only take it if you plan to build it.")
     for iid in quest_items(static, augment_id):
         row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
         seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
@@ -393,15 +394,17 @@ def resolve_item(static: StaticData, query: str) -> str | None:
     return sorted(hits, key=lambda i: (len(i), int(i)))[0] if hits else None
 
 
-def _context(cid: str, model: Model, static: StaticData, am: Path):
-    """Category features and, if `hexplan analyze` saved one, the tested prior for this champion's cells."""
+def _context(cid: str, model: Model, static: StaticData, am: Path, feats=None):
+    """Category features and, if `hexplan analyze` saved one, the tested prior for this champion's cells. The features
+    cover all champions (about 10 MB): pass the `feats` of an earlier call to use them again."""
     from .category import CategoryData, Features, prior
     from .pipeline import CATEGORY_FILE
 
-    cat = CategoryData.load(am)
-    if not cat.pools:
-        return None, None
-    feats = Features(model, static, cat)
+    if feats is None:
+        cat = CategoryData.load(am)
+        if not cat.pools:
+            return None, None
+        feats = Features(model, static, cat)
     try:
         cfg = read_json(am / CATEGORY_FILE)
     except (OSError, ValueError):        # not written yet, or broken: the next refresh writes it again
