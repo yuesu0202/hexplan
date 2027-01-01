@@ -119,7 +119,8 @@ class Rec:
     def __init__(self):
         self.static, self.locale, self.calls = STATIC, "en_us", []
 
-    def locale_from_champion(self, cid, name):
+    def locale_from_champions(self, shown):
+        name = shown[0][1]
         self.locale = "zh_my" if name == "阿狸" else "en_us"
         return self.locale
 
@@ -521,6 +522,31 @@ def test_language_change_redraws_the_offer_panel_once_without_logging_it_again(t
     assert posts == ["show", "show"]
     offers = [l for l in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines() if '"offer"' in l]
     assert len(offers) == 1
+
+
+@pytest.mark.parametrize("client", ["en_us", "zh_my", "zh_tw"])
+def test_client_language_when_the_own_champion_has_one_name_in_two_languages(tmp_path, client):
+    from hexplan.live.engine import Recommender
+
+    shown = {"en_us": ["Ashe", "Garen"], "zh_my": ["艾希", "盖伦"], "zh_tw": ["艾希", "蓋倫"]}
+    rec = Recommender.__new__(Recommender)
+    rec.static = StaticData(champions={"22": "Ashe", "86": "Garen"},
+                            champion_info={"22": {"ddragon_id": "Ashe"}, "86": {"ddragon_id": "Garen"}},
+                            champion_names={loc: dict(zip(("22", "86"), n)) for loc, n in shown.items()})
+    rec.client_locale = rec.locale = "en_us"
+    rec.forced_locale, rec._ctx = None, {"22": None}
+    clock = Clock()
+    feed = Feed(clock)
+    data = feed.fetch()
+    data["allPlayers"] = [{"riotId": f"{who}#1", "championName": name, "rawChampionName": f"displayname_{raw}",
+                           "team": team, "items": []}
+                          for who, name, raw, team in zip(("Me", "You"), shown[client], ("Ashe", "Garen"),
+                                                          ("ORDER", "CHAOS"))]
+    feed.fetch = lambda: data
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    echo=lambda s: None, feed=feed, grabber=Screen(), window_fn=lambda: None, clock=clock)
+    loop.tick()
+    assert rec.locale == client
 
 
 def test_language_setting_and_client_language_are_kept_apart():
