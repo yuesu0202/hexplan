@@ -2,9 +2,8 @@
 each call, about 2 s; here the model loads at start and each champion's category prior on first use, about 1.5 s,
 then an offer takes milliseconds plus the item plan).
 
-What the overlay shows by default is a ranked choice with tier words, not win-rate numbers: Riot asks developers
-not to publish Mayhem win rates, and its policies prefer tools that "highlight decisions ... and give multiple
-choices". `--show-numbers` adds the numbers (win-rate points against the champion's average).
+What the overlay shows is a ranked choice with tier words, not win-rate numbers: Riot says products "cannot display
+win rates for Augments", and its policies prefer tools that "highlight decisions ... and give multiple choices".
 """
 
 from __future__ import annotations
@@ -34,8 +33,6 @@ def tier(score: float | None) -> str:
 
 
 class Recommender:
-    show_numbers = False       # the setting; the live loop keeps it up to date
-
     def __init__(self, data_root: Path):
         self.data_root = data_root
         self.static = load_static(data_root / "static")
@@ -188,7 +185,7 @@ class Recommender:
         match does not depend on the translation."""
         have = held_names(self.static, owned or [])
         text, pics = [], []
-        for plain in i18n.short_plan(lines, numbers=self.show_numbers, **kw):
+        for plain in i18n.short_plan(lines, **kw):
             ln = i18n.plan_line(plain, self.lang, self.augment_by_english, self.champion_by_english)
             pics.append([i for i in icons.find_items(ln, getattr(self, "item_ids", {}))
                          if not is_held(self.static, i, have) and "slots are full" not in plain])
@@ -282,7 +279,7 @@ class Recommender:
                 c["combos"] = self._held_combos(cid, c["augment_id"], held)
                 c["hints"] = [self._combo_text(x) for x in c["combos"]]
             if c["augment_id"]:
-                note = i18n.item_note(self._plan_lines(cid, c["augment_id"], items, feats), self.show_numbers)
+                note = i18n.item_note(self._plan_lines(cid, c["augment_id"], items, feats))
                 if note:
                     c["item_note"] = self.localize(i18n.plan_line(note, self.lang, self.augment_by_english))
         out["best"] = res["best"]
@@ -308,7 +305,7 @@ class Recommender:
 
 
 def _reason(out: dict, res: dict, lg: str = i18n.EN, combo_text=None) -> str:
-    """One line on why the pick, without numbers (the overlay's default), in the panel's language."""
+    """One line on why the pick, without numbers, in the panel's language."""
     cards = {c["augment_id"]: c for c in out["cards"] if c["augment_id"]}
     best, tie, pick = out["best"], out["tie_break"], out["pick"]
     if not best:

@@ -14,7 +14,6 @@ LANGUAGES = ("auto", "en_us", "zh_my", "zh_tw")     # auto = follow the game cli
 @dataclass
 class Settings:
     language: str = "auto"
-    show_numbers: bool = False
     opacity: float = 0.95
     save_frames: bool = False          # diagnostic screenshots of the card area, kept on this computer
     item_panel: bool = True            # the item panel while you can buy

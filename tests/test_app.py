@@ -11,7 +11,7 @@ from hexplan.settings import Settings
 def test_settings_round_trip_and_bad_values(tmp_path):
     p = tmp_path / "settings.json"
     s = Settings.load(p)                                  # no file: defaults
-    assert s.language == "auto" and s.show_numbers is False and s.item_panel is True
+    assert s.language == "auto" and s.item_panel is True
     assert s.card_labels is True
     s.language, s.opacity, s.card_labels = "zh_my", 0.8, False
     s.save(p)
@@ -25,8 +25,24 @@ def test_settings_round_trip_and_bad_values(tmp_path):
     for broken in ("null", "[1, 2]", '{"language": ["zh_my"], "opacity": null, "check_updates": "no"}'):
         p.write_text(broken, encoding="utf-8")
         assert Settings.load(p) == Settings()
-    p.write_text('{"language": "zh_my", "opacity": "x", "show_numbers": true}', encoding="utf-8")
-    assert Settings.load(p) == Settings(language="zh_my", show_numbers=True)       # the good values stay
+    p.write_text('{"language": "zh_my", "opacity": "x", "save_frames": true}', encoding="utf-8")
+    assert Settings.load(p) == Settings(language="zh_my", save_frames=True)        # the good values stay
+
+
+def test_the_removed_win_rate_setting_in_an_old_file_and_an_old_shortcut(tmp_path, capsys):
+    """Riot: "Products cannot display win rates for Augments"."""
+    from hexplan import cli
+
+    p = tmp_path / "settings.json"
+    p.write_text('{"language": "zh_tw", "show_numbers": true, "opacity": 0.7, "save_frames": true, '
+                 '"item_panel": false, "card_labels": false, "check_updates": false}', encoding="utf-8")
+    s = Settings.load(p)
+    assert s == Settings("zh_tw", 0.7, True, False, False, False) and not hasattr(s, "show_numbers")
+    s.save(p)
+    assert "show_numbers" not in json.loads(p.read_text(encoding="utf-8"))
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["live", "--show-numbers"])
+    assert stop.value.code == 2 and "unrecognized arguments: --show-numbers" in capsys.readouterr().err
 
 
 def test_broken_statistics_are_downloaded_again(tmp_path):

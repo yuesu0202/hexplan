@@ -195,14 +195,14 @@ class LiveLoop:
 
     def __init__(self, rec, matcher, reader, layout: L.Layout, layout_path: Path, log: GameLog,
                  post=lambda *m: None, echo=_echo, champion: str | None = None, save_frames: bool = False,
-                 show_numbers: bool = False, feed=None, grabber=None, window_fn=None, foreground_fn=None,
+                 feed=None, grabber=None, window_fn=None, foreground_fn=None,
                  mouse=None, clock=time.monotonic, on_error=None):
         from .session import Session
 
         self.rec, self.matcher, self.reader = rec, matcher, reader
         self.layout, self.layout_path, self.log = layout, layout_path, log
         self.post, self.echo, self.champion = post, echo, champion
-        self.save_frames, self.show_numbers = save_frames, show_numbers
+        self.save_frames = save_frames
         self.feed, self.grabber, self.mouse, self.clock = feed, grabber, mouse, clock
         self.window_fn, self.foreground_fn = window_fn, foreground_fn
         self.session = Session()
@@ -436,7 +436,6 @@ class LiveLoop:
                 for a in offer.ids], "best": None, "tie_break": None, "pick": None, "plan": [],
                 "reason": i18n.t("no_score", i18n.lang(getattr(self.rec, "locale", None))), "held": [],
                 "lang": i18n.lang(getattr(self.rec, "locale", None))}
-        card["show_numbers"] = self.show_numbers
         # the card frame is a little wider than its title box
         card["cards_right"] = self.layout.boxes(win.width, win.height, count)[-1][2] + int(0.02 * win.height)
         self.card = card
@@ -498,7 +497,7 @@ class LiveLoop:
         bonus = SB.can_buy(self.rec.static, st.game_mode, st.level, st.gold)
         key = (cid, tuple(self._build_items()), tuple(self.session.held),
                tuple((c, tuple(i)) for c, i in st.enemy_items),
-               self.rec.locale, self.show_numbers, bonus)
+               self.rec.locale, bonus)
         if key == self.shop_key and not (self.hidden and self.shop_on):
             return
         changed = key != self.shop_key
@@ -577,7 +576,6 @@ class LiveLoop:
     def tick(self) -> float:
         """Returns how long to wait before the next tick."""
         now = self.clock()
-        self.rec.show_numbers = self.show_numbers
         try:
             self._poll_feed(now)
         except Exception:                 # a feed problem must not stop the card reading
@@ -669,7 +667,7 @@ def error_logger(live_dir: Path, echo=_echo):
 
 
 def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, save_frames: bool = False,
-               show_numbers: bool = False, mouse=None, on_error=None) -> LiveLoop:
+               mouse=None, on_error=None) -> LiveLoop:
     """The live loop wired to the real game: feed, screen, game window, mouse. Loads the statistics (a few
     seconds)."""
     from .capture import Grabber, game_window, is_foreground
@@ -691,7 +689,7 @@ def build_loop(data_root: Path, post, echo=_echo, champion: str | None = None, s
     if note:
         echo(note)
     return LiveLoop(rec, matcher, reader, L.load(layout_path), layout_path, GameLog(live_dir), post=post, echo=echo,
-                    champion=champion, save_frames=save_frames, show_numbers=show_numbers, feed=Feed(),
+                    champion=champion, save_frames=save_frames, feed=Feed(),
                     grabber=Grabber(), window_fn=game_window, foreground_fn=is_foreground, mouse=mouse,
                     on_error=on_error or error_logger(live_dir, echo))
 
@@ -716,7 +714,7 @@ def run_loop(loop: LiveLoop, stop: threading.Event, paused=lambda: False) -> Non
 
 
 def run(data_root: Path, overlay: bool = True, champion: str | None = None, save_frames: bool = False,
-        show_numbers: bool = False, echo=_echo) -> int:
+        echo=_echo) -> int:
     from .capture import dpi_aware
     from .mouse import MouseWatcher
 
@@ -729,8 +727,7 @@ def run(data_root: Path, overlay: bool = True, champion: str | None = None, save
         ui = Overlay()
     post = (lambda *m: ui.post(*m)) if ui else (lambda *m: None)
     mouse = MouseWatcher()
-    loop = build_loop(data_root, post, echo, champion=champion, save_frames=save_frames, show_numbers=show_numbers,
-                      mouse=mouse)
+    loop = build_loop(data_root, post, echo, champion=champion, save_frames=save_frames, mouse=mouse)
     echo("Ctrl+C to stop.")
     t = threading.Thread(target=run_loop, args=(loop, stop), name="hexplan-live", daemon=True)
     t.start()

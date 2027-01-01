@@ -176,8 +176,7 @@ def _live(args) -> int:
 
             print(report(args.data / "live" / "log.jsonl", args.data))
             return 0
-        return runner.run(args.data, overlay=not args.no_overlay, champion=args.champion, save_frames=args.save_frames,
-                          show_numbers=args.show_numbers)
+        return runner.run(args.data, overlay=not args.no_overlay, champion=args.champion, save_frames=args.save_frames)
     except (ImportError, RuntimeError) as e:
         print(f"hexplan live: {e}", file=sys.stderr)
         return 2
@@ -241,8 +240,6 @@ def main(argv: list[str] | None = None) -> int:
     lv.add_argument("--items", nargs="+", default=[], help="items held, for --image")
     lv.add_argument("--no-overlay", action="store_true", help="print to the console instead of the game window")
     lv.add_argument("--save-frames", action="store_true", help="save card images to data/live/frames (debugging)")
-    lv.add_argument("--show-numbers", action="store_true",
-                    help="show win-rate points in the window, not only tier words")
     lv.add_argument("--report", action="store_true", help="summarise the games hexplan live has logged")
     lv.add_argument("--update", action="store_true",
                     help="first refresh the statistics if a new patch is out or they are old (a few minutes)")

@@ -89,7 +89,6 @@ downloaded once per patch, about 1-2 MB.
 - **My games**: your picks and results, logged on this computer;
 - **Settings**, which save as soon as you change them:
   - panel language: follows the game client, or English / 简体中文 / 繁體中文;
-  - win-rate numbers instead of tiers;
   - tier labels on the augment cards;
   - the item panel;
   - panel opacity;
@@ -119,8 +118,7 @@ check the source and the GitHub Actions build that made the zip, or run it from 
 at the next start.
 
 **What do strong / good / average / weak mean?** How much more often the champion wins with that augment than
-its average, for that pick round, after correcting for small samples. *Settings > Show win-rate numbers* shows
-the points.
+its average, for that pick round, after correcting for small samples.
 
 **Which servers and languages?** The statistics are from the Taiwan server (AramMeta), with skill orders from
 the Chinese server. The panel reads English, Simplified Chinese (NA's 简体中文 client, zh_MY, or zh_CN) and
@@ -149,8 +147,8 @@ download the statistics and to check GitHub for a new version. Details: [PRIVACY
   per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`, and the
   default card-title positions come from its `lolhex/vision/detector.py`.
 
-hexplan does not republish these tables. It downloads them on your computer and shows recommendations, with tiers
-instead of numbers by default, because Riot asks developers not to publish Mayhem win rates.
+hexplan does not republish these tables. It downloads them on your computer and shows recommendations. The panels
+rate augments with tiers, not win rates, because Riot does not allow products to display win rates for augments.
 
 ## Run from source
 
@@ -162,8 +160,8 @@ uv run python -m hexplan app        # the app (window + tray), data in ./data
 uv run pytest
 ```
 
-Or double-click `hexplan-live.cmd` for the console version (`hexplan live`), which also takes `--save-frames`,
-`--show-numbers` and `--report`.
+Or double-click `hexplan-live.cmd` for the console version (`hexplan live`), which also takes `--save-frames`
+and `--report`.
 
 Build the Windows app: `uv sync --extra live --extra build`, then `uv run python packaging/build.py`. This gives
 `dist/hexplan/hexplan.exe` and the portable zip, and checks the exe with `--selftest`.

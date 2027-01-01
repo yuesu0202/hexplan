@@ -297,14 +297,6 @@ def test_label_setting(tmp_path):
     assert g.panel.words == FOUR
 
 
-def test_no_numbers_on_the_labels(tmp_path):
-    g = _game(tmp_path)
-    g.loop.show_numbers = True
-    g.loop.relocalize()
-    g.run(1)
-    assert g.panel.up["show_numbers"] and g.panel.words == FOUR
-
-
 def test_unread_cards_and_a_failed_score_show_no_tier(tmp_path):
     g = _game(tmp_path, offer=("1", None, "3", "4"))
     assert g.panel.words[1] == "not read"
@@ -431,3 +423,20 @@ def test_right_click_hides_the_labels_too():
     ov._hide()                                                   # right-click on the panel
     ov._show_labels(LABELS)                                      # the loop doesn't know, and changes a label
     assert shown == [LABELS, "hidden", []]
+
+
+def test_the_offer_panel_has_tier_words_and_no_scores():
+    """Riot: "Products cannot display win rates for Augments". Drawn without a window."""
+    from types import SimpleNamespace
+
+    from hexplan.live.overlay import Overlay
+
+    panel, texts = Overlay.__new__(Overlay), []
+    panel.frame = SimpleNamespace(winfo_children=list)
+    panel._placement, panel._finish, panel._credit = lambda *a: (0, 300), lambda *a: None, lambda *a: None
+    panel._label = lambda text, **kw: texts.append(text)
+    cards = [{"augment_id": str(i), "name": f"Card {i}", "score": score, "tier": word}
+             for i, (score, word) in enumerate(((3.5, "strong"), (-1.1, "weak")))]
+    panel._show({"champion": "Ashe", "round": 2, "cards": cards, "pick": "0", "show_numbers": True}, None)
+    assert "1  Card 0  ·  strong" in texts and "2  Card 1  ·  weak" in texts
+    assert not any(x in t for t in texts for x in ("3.5", "1.1", "win-rate"))

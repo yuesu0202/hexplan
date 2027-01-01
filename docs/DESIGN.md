@@ -204,12 +204,13 @@ Live helper (2026-12-28). Nothing is typed during a game:
   there whatever the log says, so the next cards decide: it goes on when two of them are in their old places, or when
   no pick was seen and the level is too low for the next offer. If an offer may have passed meanwhile, the next round is
   estimated from the level. For this the log holds the ten champion ids, no player names.
-- Display: tier words (strong / good / average / weak) by default, numbers with `--show-numbers`. Riot asks
-  developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); Riot's general policy says
-  products "should not remove game decisions, but may highlight decisions that are important and give multiple
-  choices"; Riot's support page lists "drawing conclusions for you during gameplay" as a concern. The only
-  explicit augment-win-rate display ban found is for TFT (Overwolf's Riot compliance guide). hexplan is a
-  personal research tool; not registered with Riot.
+- Display: the panels rate augments with tier words (strong / good / average / weak), not win rates; the option to
+  show the numbers was removed (2027-01-01). Riot: "Products cannot display win rates for Augments or Arena Mode
+  items. This applies to all websites, applications and overlays." (developer.riotgames.com/docs/lol, unapproved use
+  cases). It also asks developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); its general
+  policy says products "should not remove game decisions, but may highlight decisions that are important and give
+  multiple choices"; Riot's support page lists "drawing conclusions for you during gameplay" as a concern. hexplan is
+  a personal research tool; not registered with Riot.
 - CPU: OCR runs only when two title boxes look like titles (dark card background, bright text; separates all
   real offer frames from all gameplay frames seen), plus a forced read every 3 s.
 - Item and champion names in the client language from Data Dragon (zh_MY etc.), so the plan matches the shop. The
@@ -244,8 +245,8 @@ Desktop app (0.5.0, 2026-12-29). `hexplan app`, or hexplan.exe (PyInstaller, one
 same live loop:
 - a tray icon (pystray) with status, Settings, My games, the data folder and Quit; one copy at a time (named
   mutex);
-- settings in JSON, saved on every change and applied to the running loop: language override, numbers, tier
-  labels, item panel, opacity, screenshots, update check, and start with Windows (a Run key, packaged app only);
+- settings in JSON, saved on every change and applied to the running loop: language override, tier labels,
+  item panel, opacity, screenshots, update check, and start with Windows (a Run key, packaged app only);
 - data in %LOCALAPPDATA%\hexplan for the packaged app;
 - the first start runs `refresh`. Without Git it downloads arammeta's JSON over HTTPS from GitHub
   (`sources/arammeta_http.py`): the HEAD commit from the repo's `info/refs`, files from raw.githubusercontent.com

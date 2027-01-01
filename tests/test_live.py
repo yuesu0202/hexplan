@@ -665,16 +665,13 @@ def test_an_alternative_build_in_the_panel_in_three_languages():
 
     st, groups = _two_builds(6.7)
     lines = item_lines(groups, st, aug=CRIT_AUG)
-    show = lambda lg, numbers: [i18n.plan_line(x, lg) for x in i18n.short_plan(lines, numbers=numbers)][1]
+    show = lambda lg: [i18n.plan_line(x, lg) for x in i18n.short_plan(lines)][1]
     core = "Runaan + Kraken"
-    assert show(i18n.EN, False) == \
+    assert "6.7 points" in lines[1] and show(i18n.EN) == \
         f"Alternative for this augment (Crit, clearly weaker on average): {core}, then Infinity Edge or Zhonya"
-    assert show(i18n.EN, True).startswith("Alternative for this augment (Crit, 6.7 points weaker on average): ")
-    assert show(i18n.HANS, False) == f"此海克斯的备选（暴击，平均明显较弱）：{core}，然后 Infinity Edge 或 Zhonya"
-    assert show(i18n.HANS, True).startswith("此海克斯的备选（暴击，平均低 6.7 个百分点）：")
-    assert show(i18n.HANT, False) == f"此海克斯的備選（暴擊，平均明顯較弱）：{core}，然後 Infinity Edge 或 Zhonya"
-    assert show(i18n.HANT, True).startswith("此海克斯的備選（暴擊，平均低 6.7 個百分點）：")
-    assert "6.7" not in i18n.item_note(lines) and "6.7" in i18n.item_note(lines, numbers=True)     # under the card
+    assert show(i18n.HANS) == f"此海克斯的备选（暴击，平均明显较弱）：{core}，然后 Infinity Edge 或 Zhonya"
+    assert show(i18n.HANT) == f"此海克斯的備選（暴擊，平均明顯較弱）：{core}，然後 Infinity Edge 或 Zhonya"
+    assert "6.7" not in i18n.item_note(lines)                                                     # under the card
     assert i18n.plan_line("Alternative for this augment (Crit, clearly weaker on average): A + B", i18n.HANS) == \
         "此海克斯的备选（暴击，平均明显较弱）：A + B"
 
@@ -707,7 +704,7 @@ def test_item_advice_fits_the_augment():
                           "champion's games, lift +2.5 pp.", i18n.HANS) == "这个海克斯会强化Sheen：出Lich Bane 或 Trinity Force。"
 
 
-def test_the_numbers_setting_reaches_the_panel_and_the_note_under_the_card():
+def test_the_panel_says_in_words_how_much_weaker_an_alternative_is():
     from hexplan.live.engine import Recommender
     from hexplan.live import i18n
 
@@ -715,7 +712,5 @@ def test_the_numbers_setting_reaches_the_panel_and_the_note_under_the_card():
     rec.static, rec.locale, rec.augment_by_english = StaticData(), "en_us", {}
     line = "Alternative for this augment (Crit, 6.7 points weaker on average): Runaan + Kraken"
     rec._plan_lines = lambda *a, **k: [line]
-    for on in (False, True):
-        rec.show_numbers = on
-        assert ("6.7" in str(rec._panel_plan([line])["panel_plan"])) == on
+    assert rec._panel_plan([line])["panel_plan"] == [line.replace("6.7 points", "clearly")]
     assert len(i18n.short_plan(["link 1", "link 2", "link 3", "Items (A): x", line, "Skills: max Q (x)"])) == 6

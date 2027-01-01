@@ -496,9 +496,9 @@ def test_item_panel_while_you_can_buy(tmp_path):
     _run(loop, clock, 24)
     assert posts[-1] == ("show", True)
     n = len(calls)
-    loop.show_numbers = True                                   # the setting changes the panel's text: drawn again
+    rec.locale = "zh_tw"                                       # another language changes the panel's text: drawn again
     _run(loop, clock, 24.5)
-    assert rec.show_numbers and len(calls) == n + 1
+    assert len(calls) == n + 1
     screen.offer = ("1", "2", "3", "4")                        # an offer while dead takes the panel
     _run(loop, clock, 26)
     assert posts[-1] == ("show", None)
