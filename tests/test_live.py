@@ -113,6 +113,18 @@ def test_session_rounds_rerolls_late_join_and_new_game():
     assert o.round == 1
 
 
+def test_an_offer_read_in_parts_is_one_offer():
+    s = Session()
+    s.on_feed(5.0)
+    s.on_offer((None, None, "6", "9"), 10.0, level=3)              # two cards are still turning over
+    o, changed = s.on_offer(("2", "5", "6", "9"), 10.35, level=3)
+    assert o.round == 1 and changed and o.rerolls == 0 and o.ids == ("2", "5", "6", "9") and len(s.offers) == 1
+    o, _ = s.on_offer(("2", "5", "7", "9"), 12.0, level=3)
+    assert o.round == 1 and o.rerolls == 1
+    o, _ = s.on_offer(("1", "3", "4", "9"), 200.0, level=7)        # one card in common is still a new offer
+    assert o.round == 2
+
+
 def test_late_join_estimates_round_from_level():
     from hexplan.live.session import round_from_level
 
