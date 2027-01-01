@@ -518,7 +518,8 @@ class LiveLoop:
         if self.after_until is not None and now >= self.after_until:
             self.after_until = None
             self._hide()
-        if self.after_until is not None and not closed and not self.hidden and self._build_items() != self.card_items:
+        if self.after_until is not None and not closed and (self.hidden or self._build_items() != self.card_items):
+            # back from another window (maybe with a new language setting), or bought something
             self._show_after_pick(win, self.after_aid, now)
         if closed:
             self._hide()

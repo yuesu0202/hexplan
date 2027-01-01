@@ -396,6 +396,36 @@ def test_feed_and_scoring_errors_do_not_stop_card_reading(tmp_path):
                                                                    "Transmute: Gold"]
 
 
+def test_picked_panel_comes_back_after_another_window(tmp_path):
+    clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
+    up, front = [None], {"yes": True}
+    rec.after_pick = lambda cid, aid, items=None, enemies=None: {"after_pick": True, "lang": rec.locale,
+                                                                 "panel_plan": ["Items (AP): x"]}
+    loop = LiveLoop(rec, AugmentMatcher(NAMES), GrayReader(), L.DEFAULT, tmp_path / "layout.json", GameLog(tmp_path),
+                    post=lambda *m: up.__setitem__(0, m[1] if m[0] == "show" else None), echo=lambda s: None,
+                    feed=Feed(clock), grabber=screen, window_fn=lambda: WIN, foreground_fn=lambda w: front["yes"],
+                    mouse=mouse, clock=clock)
+    loop.item_panel = False
+    screen.offer = ("1", "2", "3", "4")
+    _run(loop, clock, 1)
+    mouse.click_card(1)
+    _run(loop, clock, 1.4)
+    screen.offer = None
+    while not (up[0] and up[0].get("after_pick")):
+        _run(loop, clock, clock.t + 0.35)
+    ends = loop.after_until
+    front["yes"] = False
+    _run(loop, clock, clock.t + 1)
+    assert up[0] is None
+    rec.locale = "en_us"                                         # the language setting was changed there
+    loop.relocalize()
+    front["yes"] = True
+    _run(loop, clock, clock.t + 1)
+    assert up[0]["after_pick"] and up[0]["lang"] == "en_us" and loop.after_until == ends
+    _run(loop, clock, ends + 1)
+    assert up[0] is None
+
+
 def test_reopened_offer_undoes_the_pick_and_after_pick_panel_times_out(tmp_path):
     clock, screen, mouse, rec = Clock(), Screen(), Mouse(), Rec()
     shown = []
