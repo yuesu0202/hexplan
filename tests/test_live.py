@@ -127,6 +127,21 @@ def test_late_join_estimates_round_from_level():
     assert o.round == 4 and o.estimated
 
 
+def test_started_just_after_the_first_pick_the_next_offer_is_not_round_1():
+    s = Session()
+    s.on_feed(70.0)                                                # not late yet, but the first offer is over
+    s.on_feed(240.0)
+    o, _ = s.on_offer(("1", "2", "3", "8"), 240.0, level=7)
+    assert o.round == 2 and o.estimated
+    s.on_nothing(245.0)
+    o, _ = s.on_offer(("4", "5", "6", "7"), 400.0, level=11)
+    assert o.round == 3
+    slow = Session()                                               # still the first offer, at level 3
+    slow.on_feed(70.0)
+    slow.on_feed(95.0)
+    assert slow.on_offer(("1", "2", "3", "8"), 95.0, level=3)[0].round == 1
+
+
 def test_click_then_close_is_a_pick_click_then_change_is_a_reroll():
     s = Session()
     s.on_feed(5.0)
