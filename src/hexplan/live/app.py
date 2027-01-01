@@ -87,8 +87,6 @@ T = {
                 HANT: "hexplan 已在執行（見工作列右下角圖示）。"},
     # settings tab
     "language": {EN: "Language (window and panels)", HANS: "语言（窗口和面板）", HANT: "語言（視窗和面板）"},
-    "numbers": {EN: "Show win-rate numbers instead of tiers", HANS: "显示胜率数字（而不是评级）",
-                HANT: "顯示勝率數字（而非評級）"},
     "card_labels": {EN: "Tier labels on the augment cards", HANS: "在海克斯卡片上显示评级",
                     HANT: "在海克斯卡片上顯示評級"},
     "item_panel": {EN: "Item panel while you can buy (dead or at the start)", HANS: "可购买时显示出装面板（阵亡或开局）",
@@ -343,7 +341,7 @@ class App:
                     return
             self.mouse = MouseWatcher()
             self.loop = build_loop(self.data_root, self.ov.post, self.echo, mouse=self.mouse,
-                                   save_frames=self.settings.save_frames, show_numbers=self.settings.show_numbers)
+                                   save_frames=self.settings.save_frames)
             self.apply()
             self.set_state("waiting")
             if self.window is None or not self.window_visible():
@@ -389,7 +387,6 @@ class App:
     def apply(self) -> None:
         s = self.settings
         if self.loop is not None:
-            self.loop.show_numbers = s.show_numbers
             self.loop.save_frames = s.save_frames
             self.loop.item_panel = s.item_panel
             self.loop.card_labels = s.card_labels

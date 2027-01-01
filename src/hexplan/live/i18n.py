@@ -29,9 +29,6 @@ S = {
     "pick": {EN: "Pick card {n}: {name}", HANS: "选第{n}张：{name}", HANT: "選第{n}張：{name}"},
     "sep": {EN: ", ", HANS: "、", HANT: "、"},
     "foot": {EN: "right-click to hide", HANS: "右键隐藏", HANT: "右鍵隱藏"},
-    "foot_numbers": {EN: "numbers = win-rate points vs this champion's average · ",
-                     HANS: "数字 = 比这名英雄平均胜率高低的百分点 · ",
-                     HANT: "數字 = 比這名英雄平均勝率高低的百分點 · "},
     # reasons
     "no_champion": {EN: "Champion not recognized, so no advice (details in the Activity tab).",
                     HANS: "没能识别你的英雄，所以无法推荐（详情见「动态」）。",
@@ -106,10 +103,8 @@ ARCHETYPE = {
 PLAN = {
     "items_aug": {HANS: "配合此海克斯（{g}）：{core}，然后 {opts}", HANT: "配合此海克斯（{g}）：{core}，然後 {opts}"},
     "items_aug_only": {HANS: "配合此海克斯（{g}）：{core}", HANT: "配合此海克斯（{g}）：{core}"},
-    "alt_aug": {HANS: "此海克斯的备选（{g}，{gap}）：{core}", HANT: "此海克斯的備選（{g}，{gap}）：{core}"},
+    "alt_aug": {HANS: "此海克斯的备选（{g}，平均明显较弱）：{core}", HANT: "此海克斯的備選（{g}，平均明顯較弱）：{core}"},
     "alt_then": {HANS: "，然后 {opts}", HANT: "，然後 {opts}"},
-    "alt_gap": {HANS: "平均低 {n} 个百分点", HANT: "平均低 {n} 個百分點"},
-    "alt_words": {HANS: "平均明显较弱", HANT: "平均明顯較弱"},
     "next_aug": {HANS: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}",
                  HANT: "配合此海克斯的下一件（{g}，已有 {core}）：{opts}"},
     "upgrade_build": {HANS: "这个海克斯会强化{what}：出{item}。", HANT: "這個海克斯會強化{what}：出{item}。"},
@@ -191,24 +186,23 @@ BONUS_HEADS = ("Slots full: buy ", "No other item to suggest: buy ")     # stat_
 OTHER_HEADS = ITEM_HEADS + BONUS_HEADS + MATCHUP_HEADS + (ALT_HEAD, WEAKER_HEAD, "Skills:")   # everything but item links
 
 
-def _short(line: str, numbers: bool) -> str:
-    """Without the options' numbers; how much weaker an alternative is, in words unless `numbers`."""
+def _short(line: str) -> str:
+    """Without the options' numbers; how much weaker an alternative is, in words."""
     line = re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", line)
-    return line if numbers else re.sub(r", [\d.]+ points weaker on average\)", ", clearly weaker on average)", line)
+    return re.sub(r", [\d.]+ points weaker on average\)", ", clearly weaker on average)", line)
 
 
-def item_note(plan: list[str], numbers: bool = False) -> str | None:
+def item_note(plan: list[str]) -> str | None:
     """The line that is specific to this augment, for the small note under its card: an explicit item link
     (upgrade, quest, Weapon of Destiny) or the build that fits its mechanics; None when the advice is the
     champion's usual one."""
     links = [p for p in plan if not p.startswith(OTHER_HEADS)]
     fitted = [p for p in plan if p.startswith(("Items for this augment (", "Next item for this augment (", ALT_HEAD))]
     line = (links or fitted or [None])[0]
-    return _short(line, numbers) if line else None
+    return _short(line) if line else None
 
 
-def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: bool = True,
-               numbers: bool = False) -> list[str]:
+def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: bool = True) -> list[str]:
     """Item links first (quest, upgrade, Weapon of Destiny), then the first item group, the augment's build if it
     is only an alternative (one line on top of `limit`), the popular build to avoid (if any), with `matchup` the
     enemy-team lines, and the skill order, each shortened to fit the small window."""
@@ -218,7 +212,7 @@ def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: b
     weaker = [p.split(", wins ")[0] for p in plan if p.startswith(WEAKER_HEAD)][:1]
     enemy = [p for p in plan if p.startswith(MATCHUP_HEADS)] if matchup else []
     skill_lines = [p for p in plan if p.startswith("Skills:")] if skills else []
-    out = links + [_short(p, numbers) for p in items] + weaker + enemy
+    out = links + [_short(p) for p in items] + weaker + enemy
     for p in skill_lines:
         m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
         out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
@@ -249,12 +243,10 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Items for this augment \((.+?)\): (.+)", line)
     if m:
         return P("items_aug_only", g=archetype(m[1], lg), core=m[2])
-    m = re.fullmatch(r"Alternative for this augment \((.+), (\S+)(?: points)? weaker on average\): "
-                     r"(.+?)(?:, then (.+))?", line)
+    m = re.fullmatch(r"Alternative for this augment \((.+), clearly weaker on average\): (.+?)(?:, then (.+))?", line)
     if m:
-        gap = P("alt_words") if m[2] == "clearly" else P("alt_gap", n=m[2])
-        return (P("alt_aug", g=archetype(m[1], lg), gap=gap, core=m[3])
-                + (P("alt_then", opts=ors(m[4])) if m[4] else ""))
+        return (P("alt_aug", g=archetype(m[1], lg), core=m[2])
+                + (P("alt_then", opts=ors(m[3])) if m[3] else ""))
     m = re.fullmatch(r"Next item for this augment \((.+?), you have (.+?)\): (.+)", line)
     if m:
         return P("next_aug", g=archetype(m[1], lg), core=m[2], opts=ors(m[3]))

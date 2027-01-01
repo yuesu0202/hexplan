@@ -1,8 +1,8 @@
-"""A small always-on-top window beside the cards: the pick, the scores and the plan.
+"""A small always-on-top window beside the cards: the pick, a tier word per card and the plan.
 
 tkinter (in the standard library), so no extra GUI dependency. The window sits right of the cards, can be dragged,
 hides on right-click and whenever no offer is on screen or the game isn't in front. "Data: AramMeta" is a
-clickable link to the champion's arammeta page next to the numbers, as arammeta's data terms ask.
+clickable link to the champion's arammeta page, as arammeta's data terms ask.
 Each card can also carry a small label with its tier word (CardLabels): clicks go through it to the game.
 Other threads talk to it only through post(); tkinter itself runs on the main thread.
 """
@@ -299,7 +299,6 @@ class Overlay:
         if card.get("held"):
             self._label(i18n.t("held", lg) + i18n.t("sep", lg).join(card["held"]), fg=DIM, size=9, wrap=wrap)
         pick = card.get("pick")
-        numbers = card.get("show_numbers")
         positions = ("1", "2", "3", "4")     # cards left to right
         if pick:
             pos = next(p for p, c in zip(positions, card["cards"]) if c.get("augment_id") == pick)
@@ -308,8 +307,7 @@ class Overlay:
                         wrap=wrap)
         for pos, c in zip(positions, card["cards"]):
             chosen = bool(pick) and c.get("augment_id") == pick
-            value = (f"{c['score']:+.1f}" if numbers and c.get("score") is not None
-                     else i18n.tier_word(c.get("tier", ""), lg))
+            value = i18n.tier_word(c.get("tier", ""), lg)
             fg = VERDICT_COLOR["best"] if chosen else TIER_COLOR.get(c.get("tier"), FG)
             self._label(f"{pos}  {c['name']}  ·  {value}", fg=fg, bold=chosen, wrap=wrap)
             for h in c.get("hints", [])[:1]:
@@ -320,8 +318,7 @@ class Overlay:
             self._label(card["reason"], fg=DIM, size=9, wrap=wrap)
         self._plan(card, card.get("panel_plan") or short_plan(card.get("plan", [])), wrap, width)
         self._credit(card)
-        foot = (i18n.t("foot_numbers", lg) if numbers else "") + i18n.t("foot", lg)
-        self._label(foot, fg=DIM, size=8, wrap=wrap)
+        self._label(i18n.t("foot", lg), fg=DIM, size=8, wrap=wrap)
         self._finish(x, win, width)
 
     def _plan(self, card: dict, lines: list[str], wrap: int, width: int) -> None:
