@@ -327,16 +327,15 @@ def _reason(out: dict, res: dict, lg: str = i18n.EN, combo_text=None) -> str:
 
 
 def format_text(card: dict) -> str:
-    """Everything, with numbers, as plain text (console and log)."""
+    """Everything as plain text (Activity tab, console and log); tier words, no win-rate numbers."""
     rnd = (f", round {card['round']}" + (" (estimated from level)" if card.get("round_estimated") else "")
            if card.get("round") else ", round unknown")
     lines = [f"{card['champion']}{rnd}  (TW data, patch {card.get('patch', '?')})"]
     if card.get("held"):
         lines.append("Held: " + ", ".join(card["held"]))
     for pos, c in zip(("card 1", "card 2", "card 3", "card 4"), card["cards"]):
-        score = f"{c['score']:+.1f} pp" if c.get("score") is not None else c["tier"]
         mark = " <- pick" if c["augment_id"] and c["augment_id"] == card.get("pick") else ""
-        lines.append(f"  {pos:<6} {c['tier']:<8} {c['name']}: {score}{mark}")
+        lines.append(f"  {pos:<6} {c['tier']:<8} {c['name']}{mark}")
         lines += [f"           {h}" for h in c.get("hints", [])]
     if card.get("reason"):
         lines.append(card["reason"])

@@ -171,7 +171,7 @@ def augment_group(groups: dict[str, list[dict]], static: StaticData, aug: dict[s
 
 
 def build_gap(best: list[dict], rows: list[dict]) -> float:
-    """How many win-rate points `rows` wins less than `best`, to the decimal the panel shows. An average over all
+    """How many win-rate points `rows` wins less than `best`, to one decimal. An average over all
     augments (nobody publishes builds per augment), and a point estimate: the data gives no range for builds, and
     from their game counts it is typically good to about +-0.7 points."""
     return round((_f(best[0].get("group_lift")) - _f(rows[0].get("group_lift"))) * 100, 1)
@@ -229,7 +229,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
     from . import features as F
 
     name = static.item_name
-    pp = lambda o: f"{name(o['option_item'])} ({float(o['option_lift']) * 100:+.1f})"
+    ors = lambda options: " or ".join(name(o["option_item"]) for o in options)
     ranked = ranked_groups(groups)
     if slots_full(static, owned or []):
         return []
@@ -244,7 +244,7 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
 
     def then(rows: list[dict], items: set[str]) -> str:
         nxt = _two(static, _next_options(static, rows, items, avoid))
-        return ", then " + " or ".join(pp(o) for o in nxt) if nxt else ""
+        return ", then " + ors(nxt) if nxt else ""
 
     if have:
         complete = False
@@ -258,9 +258,9 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
                     if first is not None and first is not nxt[0]:
                         nxt = _two(static, [first] + [o for o in nxt if o is not first])
                         return [f"Next item for this augment ({rows[0]['group_name']}, you have "
-                                f"{' + '.join(as_held(i) for i in core)}): " + " or ".join(pp(o) for o in nxt)]
+                                f"{' + '.join(as_held(i) for i in core)}): " + ors(nxt)]
                     return [f"Next item ({rows[0]['group_name']}, you have {' + '.join(as_held(i) for i in core)}): "
-                            + " or ".join(pp(o) for o in _two(static, nxt))]
+                            + ors(_two(static, nxt))]
         for rows in ranked:
             core = core_of(rows)
             missing = [i for i in core if i not in have]
@@ -272,16 +272,16 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         fit = {k: rows for k, rows in groups.items() if can_add(static, core_of(rows), have)}
         if complete or groups and not fit:                  # done, or what is held rules out every known core
             nxt = _other_items(groups, static, have, avoid, usual or [])
-            return ["Next item (other good items): " + " or ".join(pp(o) for o in nxt)] if nxt else []
+            return ["Next item (other good items): " + ors(nxt)] if nxt else []
         groups, ranked = fit, ranked_groups(fit)
     lines = []
     key = augment_group(groups, static, aug)
     if key and holds_build(ranked[0], groups[key], have):
         key = None
     if key:
-        g, gap = groups[key][0], build_gap(ranked[0], groups[key])
-        alternative = gap > AUG_BUILD_LIMIT
-        head = (f"Alternative for this augment ({g['group_name']}, {gap:.1f} points weaker on average)" if alternative
+        g = groups[key][0]
+        alternative = build_gap(ranked[0], groups[key]) > AUG_BUILD_LIMIT
+        head = (f"Alternative for this augment ({g['group_name']}, clearly weaker on average)" if alternative
                 else f"Items for this augment ({g['group_name']})")
         lines.append(f"{head}: {to_buy(groups[key])}"
                      + then(groups[key], have | set(core_of(groups[key]))))
@@ -299,8 +299,8 @@ def item_lines(groups: dict[str, list[dict]], static: StaticData, owned: list[st
         if gap >= POPULAR_GAP and not have & set(core_of(popular)):          # started: too late for a warning
             g = popular[0]
             core = " + ".join(name(i) for i in g["core"].split("+") if i)
-            lines.append(f"Popular but weaker ({g['group_name']}): {core}, wins {gap * 100:.1f} pp less than "
-                         f"the first build")
+            lines.append(f"Popular but weaker ({g['group_name']}): {core}, wins clearly less than the "
+                         "first build")
     return lines
 
 
@@ -391,9 +391,7 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
             other = next((o["items"] for o in fits[1:] if o["items"] != r["items"]
                           and can_add(static, [o["items"]], [r["items"]])), None)
             alt = f" (or {static.item_name(other)})" if other else ""
-            lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}, in "
-                         f"{float(r['pick']) * 100:.0f}% of this champion's games, lift "
-                         f"{float(r['lift']) * 100:+.1f} pp.")
+            lines.append(f"- This augment upgrades {what}: build {static.item_name(r['items'])}{alt}.")
         elif not rows:
             which = f" ({', '.join(static.item_name(i) for i in ups[:3])})" if len(ups) > 1 else ""
             lines.append(f"- This augment upgrades {what}, which is not among this champion's usual items{which}: "
@@ -406,15 +404,13 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
         if full:
             lines.append(f"- Quest requirement: {static.item_name(iid)}; your slots are full without it.")
             continue
-        row = next((r for r in items if r["kind"] == "item" and r["items"] == iid), None)
-        seen = f" (in {float(row['pick']) * 100:.0f}% of this champion's games)" if row else \
-            " (not among this champion's usual items)"
+        usual = any(r["kind"] == "item" and r["items"] == iid for r in items)
+        seen = "" if usual else " (not among this champion's usual items)"
         lines.append(f"- Quest requirement: build {static.item_name(iid)}{seen}.")
     if augment_id == WEAPON_OF_DESTINY:
         d = model.champions.get(cid, {})
         if d.get("destiny_item") and not full and not is_held(static, d["destiny_item"], names):
-            lines.append(f"- Weapon of Destiny: best first pick {static.item_name(d['destiny_item'])} "
-                         f"(lift {(d.get('destiny_lift') or 0) * 100:+.1f} pp).")
+            lines.append(f"- Weapon of Destiny: best first pick {static.item_name(d['destiny_item'])}.")
     groups: dict[str, list[dict]] = {}
     if am:
         for r in champion_rows(am / "item_groups.csv", cid):
@@ -435,11 +431,11 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
                 if r["rank"] == "1"}
         if orders:
             o = max(orders, key=lambda r: float(r["games"] or 0))
-            lines.append(f"- Skills: max {o['max_order']} (most played, {float(o['win']) * 100:.1f}% over "
-                         f"{o['games']} games, CN server); usual order {seqs.get(o['max_order'], '?')}")
+            lines.append(f"- Skills: max {o['max_order']} (most played, {o['games']} games, "
+                         f"CN server); usual order {seqs.get(o['max_order'], '?')}")
     lines.append("- Not in public data: measured results of items or skill order with this specific augment (the "
-                 "item links above are explicit; \"for this augment\" is a match of its text with item stats, and how "
-                 "much weaker an alternative is, is an average over all augments)"
+                 "item links above are explicit; \"for this augment\" is a match of its text with item stats, and "
+                 "\"weaker\" is an average over all augments)"
                  + (", or against this enemy team (the enemy lines are rules)." if mu_lines else "."))
     return lines
 

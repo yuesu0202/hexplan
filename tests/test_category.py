@@ -218,9 +218,9 @@ def test_item_lines_follow_what_you_own():
                                                     "option_lift": lift}
     groups = {"a": [row("1+2", 9000, "3", 5000, 0.03, 0.034), row("1+2", 9000, "4", 4000, 0.01, 0.006)],
               "b": [row("5+2", 5000, "4", 3000, 0.0, -0.001), row("5+2", 5000, "6", 2000, -0.01, -0.004)]}
-    assert item_lines(groups, st)[0] == "Items (AP): Luden + Shadowflame, then Rite (+3.4) or Deathcap (+0.6)"
-    assert item_lines(groups, st, ["1", "2", "3"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap (+0.6)"]
-    assert item_lines(groups, st, ["5"]) == ["Finish the core (AP): Shadowflame, then Deathcap (-0.1) or Stormsurge (-0.4)"]
+    assert item_lines(groups, st)[0] == "Items (AP): Luden + Shadowflame, then Rite or Deathcap"
+    assert item_lines(groups, st, ["1", "2", "3"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap"]
+    assert item_lines(groups, st, ["5"]) == ["Finish the core (AP): Shadowflame, then Deathcap or Stormsurge"]
     assert len(item_lines(groups, st, ["99"])) == 2                       # nothing relevant owned: the usual groups
 
 
@@ -240,12 +240,12 @@ def test_item_lines_only_name_items_that_can_be_held_together():
     on_hit = [row("On-hit", "7+6", 8000, "8", 0.02)]
     groups = {"a": ap, "b": on_hit}
     # Void Staff and Cryptbloom exclude each other; Terminus excludes Mortal Reminder: a core without "then"
-    assert item_lines(groups, st) == ["Items (AP): Luden + Shadowflame, then Void Staff (+3.0) or Deathcap (+1.0)",
+    assert item_lines(groups, st) == ["Items (AP): Luden + Shadowflame, then Void Staff or Deathcap",
                                       "Items (On-hit): Kraken + Terminus"]
-    assert item_lines(groups, st, ["1", "2", "4"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap (+1.0)"]
+    assert item_lines(groups, st, ["1", "2", "4"]) == ["Next item (AP, you have Luden + Shadowflame): Deathcap"]
     assert "Void Staff" in item_lines(groups, st, ["1", "2", "9"])[0]     # its own component doesn't exclude it
     assert item_lines(groups, st, ["7", "4"]) == \
-        ["Items (AP): Luden + Shadowflame, then Deathcap (+1.0)"]          # no Terminus next to Cryptbloom
+        ["Items (AP): Luden + Shadowflame, then Deathcap"]          # no Terminus next to Cryptbloom
     assert item_lines({"a": ap[:1]}, st, ["1", "2", "3"]) == []           # all bought: no empty "Finish the core"
     assert i18n.plan_line("Items (Crit): Kraken + Terminus", i18n.HANS) == "出装（暴击）：Kraken + Terminus"
     assert i18n.plan_line("Items for this augment (Crit): Kraken + Terminus", i18n.HANT) == \
@@ -261,9 +261,9 @@ def test_a_staff_that_transforms_does_not_exclude_what_it_becomes():
                             "2": "Riftmaker", "3": "Sterak's Gage"}.items()})
     groups = {"a": [{"core": "1+3040", "group_name": "AP", "group_games": 9000, "option_item": o, "option_games": 5000,
                      "option_lcb": 0.02, "option_lift": 0.02} for o in ("3", "2")]}
-    assert item_lines(groups, st, ["3003"]) == ["Finish the core (AP): Rod of Ages, then Riftmaker (+2.0)"]
+    assert item_lines(groups, st, ["3003"]) == ["Finish the core (AP): Rod of Ages, then Riftmaker"]
     assert item_lines(groups, st, ["1", "3003"]) == \
-        ["Next item (AP, you have Rod of Ages + Archangel's Staff): Riftmaker (+2.0)"]       # it turns by itself
+        ["Next item (AP, you have Rod of Ages + Archangel's Staff): Riftmaker"]       # it turns by itself
 
 
 def test_transformed_items_follow_the_rules_of_the_item_you_buy():
@@ -298,9 +298,9 @@ def test_the_upgrade_line_names_items_that_can_be_bought(tmp_path):
 
     def upgrades(owned):
         lines = plan("81", "1996", st, tmp_path, Model({}, {}), owned=owned)
-        return [ln.split(", in")[0] for ln in lines if "upgrades" in ln]
+        return [ln for ln in lines if "upgrades" in ln]
 
-    assert upgrades([]) == ["- This augment upgrades Sheen: build Trinity Force"]      # not "(or Essence Reaver)"
+    assert upgrades([]) == ["- This augment upgrades Sheen: build Trinity Force."]     # not "(or Essence Reaver)"
     assert upgrades(["3057"]) == upgrades([])
     assert upgrades(["3508"]) == ["- This augment upgrades Sheen: you have Essence Reaver."]
     assert upgrades(["3100"]) == ["- This augment upgrades Sheen: you have Lich Bane."]     # no other one fits now
@@ -323,11 +323,11 @@ def test_item_groups_rank_by_lift_and_flag_a_weaker_popular_build():
               "odd": [row("Odd", "7+3", 9000, 0.09, "6")]}           # too rarely played to come first
     assert [g[0]["group_name"] for g in ranked_groups(groups)] == ["Crit", "AP", "Odd"]
     lines = item_lines(groups, st)
-    assert lines[0] == "Items (Crit): Yun Tal + Runaan, then Bloodthirster (+2.0)"
+    assert lines[0] == "Items (Crit): Yun Tal + Runaan, then Bloodthirster"
     assert lines[1].startswith("Items (AP)")                         # shown as the second build: no warning
     groups["mid"] = [row("Mid", "4+6", 60000, 0.03, "3")]
     lines = item_lines(groups, st)
-    assert lines[-1] == "Popular but weaker (AP): Malignance + Mandate, wins 6.6 pp less than the first build"
+    assert lines[-1] == "Popular but weaker (AP): Malignance + Mandate, wins clearly less than the first build"
     assert i18n.item_note(lines) is None                              # not an augment-specific note
     assert i18n.short_plan(lines)[-1] == "Popular but weaker (AP): Malignance + Mandate"
     assert i18n.plan_line("Popular but weaker (AP): Malignance + Mandate", i18n.HANS) == \
