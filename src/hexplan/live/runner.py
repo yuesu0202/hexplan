@@ -249,7 +249,7 @@ class LiveLoop:
             self.started, self.ended, self.shown = True, False, None
             if new_game:
                 self.stop_mouse()
-            self.rec.locale_from_champion(st.champion_id, st.champion_name)
+            self.rec.locale_from_champions(st.champion_names)
             sample = self.log.sample(raw).name if self.save_frames else None
             self.log.event("game_start", champion_id=st.champion_id, game_mode=st.game_mode,
                            game_time=round(st.game_time), level=st.level, locale=self.rec.locale,

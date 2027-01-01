@@ -206,7 +206,8 @@ Live helper (2026-12-28). Nothing is typed during a game:
   personal research tool; not registered with Riot.
 - CPU: OCR runs only when two title boxes look like titles (dark card background, bright text; separates all
   real offer frames from all gameplay frames seen), plus a forced read every 3 s.
-- Item and champion names in the client language from Data Dragon (zh_MY etc.), so the plan matches the shop.
+- Item and champion names in the client language from Data Dragon (zh_MY etc.), so the plan matches the shop. The
+  language is the one that fits the champion names of all ten players: 74 of 173 are the same in zh_MY and zh_TW.
 - Data request for augment pairs and augment x item posted to arammeta: Lanternko/arammeta#116.
 
 Original plan, for the record:
