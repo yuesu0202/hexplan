@@ -434,8 +434,8 @@ def plan(cid: str, augment_id: str, static: StaticData, data_root: Path, model: 
             lines.append(f"- Skills: max {o['max_order']} (most played, {o['games']} games, "
                          f"CN server); usual order {seqs.get(o['max_order'], '?')}")
     lines.append("- Not in public data: measured results of items or skill order with this specific augment (the "
-                 "item links above are explicit; \"for this augment\" is a match of its text with item stats, and how "
-                 "much weaker an alternative is, is an average over all augments)"
+                 "item links above are explicit; \"for this augment\" is a match of its text with item stats, and "
+                 "\"weaker\" is an average over all augments)"
                  + (", or against this enemy team (the enemy lines are rules)." if mu_lines else "."))
     return lines
 

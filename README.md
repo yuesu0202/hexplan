@@ -54,7 +54,7 @@ Data: AramMeta
   the other, there is no switch. The gap is an average over all augments; nobody publishes builds per
   augment.
 - **Item builds ranked by win rate**, not by how often they're played. When a champion's most popular build wins
-  clearly less, it says so (Ashe's AP build wins clearly less than crit).
+  clearly less, it says so (as with Ashe's AP build).
 
 **While you can buy** (at the start, while dead, and for a few seconds after respawning), an item panel:
 
