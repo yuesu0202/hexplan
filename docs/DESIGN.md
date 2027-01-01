@@ -204,8 +204,8 @@ Live helper (2026-12-28). Nothing is typed during a game:
   there whatever the log says, so the next cards decide: it goes on when two of them are in their old places, or when
   no pick was seen and the level is too low for the next offer. If an offer may have passed meanwhile, the next round is
   estimated from the level. For this the log holds the ten champion ids, no player names.
-- Display: the panels rate augments with tier words (strong / good / average / weak), not win rates; the option to
-  show the numbers was removed (2027-01-01). Riot: "Products cannot display win rates for Augments or Arena Mode
+- Display: the panels and the Activity list rate augments with tier words (strong / good / average / weak); no win
+  rates or lifts of augments or items (removed 2027-01-01). Riot: "Products cannot display win rates for Augments or Arena Mode
   items. This applies to all websites, applications and overlays." (developer.riotgames.com/docs/lol, unapproved use
   cases). It also asks developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); its general
   policy says products "should not remove game decisions, but may highlight decisions that are important and give

@@ -54,7 +54,7 @@ Data: AramMeta
   the other, there is no switch. The gap is an average over all augments; nobody publishes builds per
   augment.
 - **Item builds ranked by win rate**, not by how often they're played. When a champion's most popular build wins
-  clearly less, it says so (Ashe's AP build wins about 6.6 points less than crit).
+  clearly less, it says so (Ashe's AP build wins clearly less than crit).
 
 **While you can buy** (at the start, while dead, and for a few seconds after respawning), an item panel:
 
@@ -147,8 +147,8 @@ download the statistics and to check GitHub for a new version. Details: [PRIVACY
   per-champion win rate. The Tencent response format was learned from its `lolhex/data/tencent.py`, and the
   default card-title positions come from its `lolhex/vision/detector.py`.
 
-hexplan does not republish these tables. It downloads them on your computer and shows recommendations. The panels
-rate augments with tiers, not win rates, because Riot does not allow products to display win rates for augments.
+hexplan does not republish these tables. It downloads them on your computer and shows recommendations. The app
+rates augments with tiers, not win rates, because Riot does not allow products to display win rates for augments.
 
 ## Run from source
 

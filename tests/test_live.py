@@ -287,10 +287,10 @@ def test_find_titles_measures_layout_from_detected_row():
 
 
 def test_short_plan_keeps_item_links_first_and_shortens():
-    plan = ["Quest requirement: build Rabadon's Deathcap (in 65% of this champion's games).",
-            "Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin (+3.4) or Rabadon's Deathcap (+0.6)",
-            "Items (AP burn): Malignance + Shadowflame, then Stormsurge (-0.4)",
-            "Skills: max Q>E>W (most played, 52.1% over 3720 games, CN server); usual order QWEQQRQEQEREEWW"]
+    plan = ["Quest requirement: build Rabadon's Deathcap.",
+            "Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap",
+            "Items (AP burn): Malignance + Shadowflame, then Stormsurge",
+            "Skills: max Q>E>W (most played, 3720 games, CN server); usual order QWEQQRQEQEREEWW"]
     out = short_plan(plan)
     assert out[0].startswith("Quest requirement")
     assert out[1] == "Items (AP burst): Luden's Echo + Shadowflame, then Rite of Ruin or Rabadon's Deathcap"
@@ -464,14 +464,14 @@ def test_panel_language_follows_the_client():
     pl = lambda s: i18n.plan_line(s, H, lambda en: "命运之武")
     assert pl("Items (Crit): Kraken + Collector, then Infinity Edge or Bloodthirster") == \
         "出装（暴击）：Kraken + Collector，然后 Infinity Edge 或 Bloodthirster"
-    assert pl("Next item (Crit, you have Kraken + Collector): Infinity Edge (+1.0) or Bloodthirster (+0.5)") \
+    assert pl("Next item (Crit, you have Kraken + Collector): Infinity Edge or Bloodthirster") \
         .startswith("下一件（暴击，已有 Kraken + Collector）：")
     assert pl("Finish the core (AP burst): Shadowflame, then Rabadon's Deathcap") == \
         "补完核心（法术爆发）：Shadowflame，然后 Rabadon's Deathcap"
     assert pl("Skills: max Q>E>W, order QWEQQRQEQEREEWW") == "加点：主Q>E>W，顺序 QWEQQRQEQEREEWW"
     assert pl("Quest requirement: build Sunfire Aegis (not among this champion's usual items).") == \
         "任务要求：出Sunfire Aegis。"
-    assert pl("Weapon of Destiny: best first pick Trinity Force (lift +2.0 pp).") == "命运之武：首选Trinity Force。"
+    assert pl("Weapon of Destiny: best first pick Trinity Force.") == "命运之武：首选Trinity Force。"
     assert pl("Something new") == "Something new"                       # unknown lines stay as they are
     assert i18n.plan_line("Skills: max Q>E>W, order QWE", "en") == "Skills: max Q>E>W, order QWE"
 
@@ -556,7 +556,7 @@ def test_upgrade_lines_name_the_effect_and_the_item_only_once(tmp_path):
     from hexplan.recommend import plan
 
     rare = "This augment upgrades Immolate, which is not among this champion's usual items (Sunfire Aegis): x"
-    build = "This augment upgrades Immolate: build Sunfire Aegis, in 2% of this champion's games"
+    build = "This augment upgrades Immolate: build Sunfire Aegis."
     assert i18n.plan_line(build, i18n.HANS) == "这个海克斯会强化献祭：出Sunfire Aegis。"
     assert i18n.plan_line(build, i18n.HANT) == "這個海克斯會強化獻祭：出Sunfire Aegis。"
     assert i18n.plan_line(rare, i18n.HANS).startswith("这个海克斯会强化献祭，但它不是")
@@ -575,7 +575,7 @@ def test_upgrade_lines_name_the_effect_and_the_item_only_once(tmp_path):
     (am / "champion_items.csv").write_text("champion_id,kind,items,pick,lift\n22,item,1,0.17,0.01\n"
                                            "22,item,1,0.17,0.01\n22,item,2,0.1,0.01\n22,item,3,0.05,0.01\n",
                                            encoding="utf-8")
-    assert first("7").startswith("- This augment upgrades Thornmail: build Thornmail, in 17%")
+    assert first("7") == "- This augment upgrades Thornmail: build Thornmail."
 
 
 def test_upgrade_links_cover_components_and_item_effects():
@@ -617,7 +617,7 @@ def _two_builds(gap):
 
 
 CRIT_AUG = {"crit": 1.0, "attack_speed": 1.0}
-BEST = "Items (AP burst): Luden + Shadowflame, then Deathcap (+1.0) or Zhonya (+1.0)"
+BEST = "Items (AP burst): Luden + Shadowflame, then Deathcap or Zhonya"
 
 
 @pytest.mark.parametrize("gap, first", [(1.9, True), (2.0, True), (2.04, True), (2.1, False), (6.7, False)])
@@ -626,11 +626,11 @@ def test_an_augments_text_switches_the_build_only_within_two_points(gap, first):
 
     st, groups = _two_builds(gap)
     lines = item_lines(groups, st, aug=CRIT_AUG)
-    core = "Runaan + Kraken, then Infinity Edge (+1.0) or Zhonya (+1.0)"
+    core = "Runaan + Kraken, then Infinity Edge or Zhonya"
     if first:
         assert lines == [f"Items for this augment (Crit): {core}", BEST]
     else:
-        assert lines == [BEST, f"Alternative for this augment (Crit, {gap} points weaker on average): {core}"]
+        assert lines == [BEST, f"Alternative for this augment (Crit, clearly weaker on average): {core}"]
 
 
 @pytest.mark.parametrize("gap", [1.0, 6.7])
@@ -667,11 +667,11 @@ def test_an_alternative_build_in_the_panel_in_three_languages():
     lines = item_lines(groups, st, aug=CRIT_AUG)
     show = lambda lg: [i18n.plan_line(x, lg) for x in i18n.short_plan(lines)][1]
     core = "Runaan + Kraken"
-    assert "6.7 points" in lines[1] and show(i18n.EN) == \
+    assert show(i18n.EN) == \
         f"Alternative for this augment (Crit, clearly weaker on average): {core}, then Infinity Edge or Zhonya"
     assert show(i18n.HANS) == f"此海克斯的备选（暴击，平均明显较弱）：{core}，然后 Infinity Edge 或 Zhonya"
     assert show(i18n.HANT) == f"此海克斯的備選（暴擊，平均明顯較弱）：{core}，然後 Infinity Edge 或 Zhonya"
-    assert "6.7" not in i18n.item_note(lines)                                                     # under the card
+    assert i18n.item_note(lines) == show(i18n.EN)                                                 # under the card
     assert i18n.plan_line("Alternative for this augment (Crit, clearly weaker on average): A + B", i18n.HANS) == \
         "此海克斯的备选（暴击，平均明显较弱）：A + B"
 
@@ -693,24 +693,18 @@ def test_item_advice_fits_the_augment():
               "crit": [row("crit", "Crit", "4+5", 4000, "6", 0.5, 0.02)]}
     assert item_lines(groups, st)[0].startswith("Items (AP burst)")
     crit = {"crit": 1.0, "attack_speed": 1.0, "health": 1.0}
-    assert item_lines(groups, st, aug=crit)[0] == "Items for this augment (Crit): Runaan + Kraken, then Infinity Edge (+1.0)"
+    assert item_lines(groups, st, aug=crit)[0] == "Items for this augment (Crit): Runaan + Kraken, then Infinity Edge"
     assert item_lines(groups, st, aug={"health": 1.0, "sustain": 1.0})[0].startswith("Items (AP burst)")
-    assert i18n.item_note(["Items for this augment (Crit): Runaan + Kraken, then Infinity Edge (+1.0)",
+    assert i18n.item_note(["Items for this augment (Crit): Runaan + Kraken, then Infinity Edge",
                            "Skills: max Q>W>E"]) == "Items for this augment (Crit): Runaan + Kraken, then Infinity Edge"
     assert i18n.item_note(["Items (AP burst): Luden + Shadowflame, then Deathcap", "Skills: x"]) is None
     assert i18n.plan_line("Items for this augment (Crit): Runaan + Kraken, then Infinity Edge", i18n.HANS) == \
         "配合此海克斯（暴击）：Runaan + Kraken，然后 Infinity Edge"
-    assert i18n.plan_line("This augment upgrades Sheen: build Lich Bane (or Trinity Force), in 2% of this "
-                          "champion's games, lift +2.5 pp.", i18n.HANS) == "这个海克斯会强化Sheen：出Lich Bane 或 Trinity Force。"
+    assert i18n.plan_line("This augment upgrades Sheen: build Lich Bane (or Trinity Force).", i18n.HANS) == "这个海克斯会强化Sheen：出Lich Bane 或 Trinity Force。"
 
 
-def test_the_panel_says_in_words_how_much_weaker_an_alternative_is():
-    from hexplan.live.engine import Recommender
+def test_the_alternative_build_is_one_line_more_than_the_limit():
     from hexplan.live import i18n
 
-    rec = Recommender.__new__(Recommender)
-    rec.static, rec.locale, rec.augment_by_english = StaticData(), "en_us", {}
-    line = "Alternative for this augment (Crit, 6.7 points weaker on average): Runaan + Kraken"
-    rec._plan_lines = lambda *a, **k: [line]
-    assert rec._panel_plan([line])["panel_plan"] == [line.replace("6.7 points", "clearly")]
+    line = "Alternative for this augment (Crit, clearly weaker on average): Runaan + Kraken"
     assert len(i18n.short_plan(["link 1", "link 2", "link 3", "Items (A): x", line, "Skills: max Q (x)"])) == 6

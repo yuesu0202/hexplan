@@ -115,7 +115,6 @@ PLAN = {
     "finish": {HANS: "补完核心（{g}）：{core}", HANT: "補完核心（{g}）：{core}"},
     "finish_then": {HANS: "补完核心（{g}）：{core}，然后 {opts}", HANT: "補完核心（{g}）：{core}，然後 {opts}"},
     "skills": {HANS: "加点：主{max}，顺序 {seq}", HANT: "加點：主{max}，順序 {seq}"},
-    "upgrade": {HANS: "这个海克斯会强化{item}：出这件。", HANT: "這個海克斯會強化{item}：出這件。"},
     "upgrade_rare": {HANS: "这个海克斯会强化{item}，但它不是这名英雄的常用装备：打算出它才选。",
                      HANT: "這個海克斯會強化{item}，但它不是這名英雄的常用裝備：打算出它才選。"},
     "upgrade_have": {HANS: "这个海克斯会强化{what}：已有{item}。", HANT: "這個海克斯會強化{what}：已有{item}。"},
@@ -186,20 +185,13 @@ BONUS_HEADS = ("Slots full: buy ", "No other item to suggest: buy ")     # stat_
 OTHER_HEADS = ITEM_HEADS + BONUS_HEADS + MATCHUP_HEADS + (ALT_HEAD, WEAKER_HEAD, "Skills:")   # everything but item links
 
 
-def _short(line: str) -> str:
-    """Without the options' numbers; how much weaker an alternative is, in words."""
-    line = re.sub(r"\s*\([+-]\d+(?:\.\d+)?\)", "", line)
-    return re.sub(r", [\d.]+ points weaker on average\)", ", clearly weaker on average)", line)
-
-
 def item_note(plan: list[str]) -> str | None:
     """The line that is specific to this augment, for the small note under its card: an explicit item link
     (upgrade, quest, Weapon of Destiny) or the build that fits its mechanics; None when the advice is the
     champion's usual one."""
     links = [p for p in plan if not p.startswith(OTHER_HEADS)]
     fitted = [p for p in plan if p.startswith(("Items for this augment (", "Next item for this augment (", ALT_HEAD))]
-    line = (links or fitted or [None])[0]
-    return _short(line) if line else None
+    return (links or fitted or [None])[0]
 
 
 def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: bool = True) -> list[str]:
@@ -212,7 +204,7 @@ def short_plan(plan: list[str], limit: int = 5, matchup: bool = False, skills: b
     weaker = [p.split(", wins ")[0] for p in plan if p.startswith(WEAKER_HEAD)][:1]
     enemy = [p for p in plan if p.startswith(MATCHUP_HEADS)] if matchup else []
     skill_lines = [p for p in plan if p.startswith("Skills:")] if skills else []
-    out = links + [_short(p) for p in items] + weaker + enemy
+    out = links + items + weaker + enemy
     for p in skill_lines:
         m = re.match(r"Skills: max (\S+).*usual order (\S+)", p)
         out.append(f"Skills: max {m.group(1)}, order {m.group(2)}" if m else p.split(" (")[0])
@@ -290,19 +282,16 @@ def plan_line(line: str, lg: str, aug_name=lambda en: en, champ_name=lambda en: 
     m = re.fullmatch(r"Quest requirement: you have (.+)\.", line)
     if m:
         return P("quest_have", item=m[1])
-    m = re.match(r"This augment upgrades (.+?): build (.+?)(?:, in \d|$)", line)
+    m = re.match(r"This augment upgrades (.+?): build (.+?)\.?$", line)
     if m:
         return P("upgrade_build", what=effect(m[1]), item=ors(m[2].replace(" (or ", " or ").rstrip(")")))
-    m = re.match(r"This augment upgrades (.+?): in ", line)
-    if m:
-        return P("upgrade", item=m[1])
     m = re.match(r"This augment upgrades (.+?),? which is not among", line)
     if m:
         return P("upgrade_rare", item=effect(m[1]))
-    m = re.match(r"Quest requirement: build (.+?)(?: \((?:in |not among).*)?\.$", line)
+    m = re.match(r"Quest requirement: build (.+?)(?: \(not among.*)?\.$", line)
     if m:
         return P("quest", item=m[1])
-    m = re.match(r"Weapon of Destiny: best first pick (.+?) \(lift", line)
+    m = re.match(r"Weapon of Destiny: best first pick (.+)\.$", line)
     if m:
         return P("destiny", aug=aug_name("Weapon of Destiny"), item=m[1])
     return line

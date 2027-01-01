@@ -50,7 +50,7 @@ CRIT = {"a": _group("1+2", "456")}
 
 def test_the_same_item_under_another_id_is_held():
     assert item_lines(CRIT, ST, ["223001"]) == item_lines(CRIT, ST, ["1"]) == \
-        ["Finish the core (Crit): Kraken, then Bloodthirster (+3.0) or Collector (+2.0)"]
+        ["Finish the core (Crit): Kraken, then Bloodthirster or Collector"]
     assert is_held(ST, "3", held_names(ST, ["120003"]))                     # "Rite Of Ruin", "Rite of Ruin"
     assert not is_held(ST, "2", held_names(ST, ["1", "unknown"]))
 
@@ -83,9 +83,9 @@ def test_a_complete_build_goes_on_with_other_good_items_of_the_same_kind():
     usual = [{"kind": "item", "items": i, "pick": "0.2", "lift": str(n / 100)} for n, i in enumerate("6783")]
     held = ["1", "2", "4", "5"]
     assert item_lines({"a": _group("1+2", "45")}, ST, held, usual=usual) == \
-        ["Next item (other good items): Shiv (+1.0)"]         # Navori: not above average; no AP items
+        ["Next item (other good items): Shiv"]         # Navori: not above average; no AP items
     other = {"a": _group("1+2", "45"), "b": _group("7+8", "56", 0.0)}
-    assert item_lines(other, ST, held, usual=usual) == ["Next item (other good items): Navori (+2.0)"]
+    assert item_lines(other, ST, held, usual=usual) == ["Next item (other good items): Navori"]
     line = "Next item (other good items): Shiv or Navori"
     assert i18n.short_plan([line]) == [line]
     assert i18n.plan_line(line, i18n.HANS) == "下一件（其他合适的装备）：Shiv 或 Navori"
@@ -95,8 +95,8 @@ def test_a_complete_build_goes_on_with_other_good_items_of_the_same_kind():
 def test_other_good_items_suit_the_build_and_are_not_held_under_another_id():
     usual = [{"kind": "item", "items": i, "pick": "0.2", "lift": "0.05"} for i in ("3", "7", "9")]
     other = lambda held, core: item_lines({"a": _group(core, core[0])}, ST, held, usual=usual)
-    assert other(["1", "2"], "1+2") == ["Next item (other good items): Shiv (+5.0) or Plate (+5.0)"]
-    assert other(["1", "2", "220007"], "1+2") == ["Next item (other good items): Plate (+5.0)"]
+    assert other(["1", "2"], "1+2") == ["Next item (other good items): Shiv or Plate"]
+    assert other(["1", "2", "220007"], "1+2") == ["Next item (other good items): Plate"]
     assert other(["9", "10"], "9+10") == []                                # a tank gets no damage items
     assert other(["1", "2", "7", "9"], "1+2") == []                         # Rite of Ruin is AP: nothing left to say
 
@@ -104,7 +104,7 @@ def test_other_good_items_suit_the_build_and_are_not_held_under_another_id():
 def test_an_item_that_rules_out_every_known_core_still_gets_advice():
     static = StaticData(items={"1": _it("Stridebreaker"), "2": _it("Titanic Hydra"), "3": _it("Heartsteel"),
                                "4": _it("Collector")})
-    assert item_lines({"a": _group("3+2", "4")}, static, ["1"]) == ["Next item (other good items): Collector (+3.0)"]
+    assert item_lines({"a": _group("3+2", "4")}, static, ["1"]) == ["Next item (other good items): Collector"]
 
 
 def test_items_that_data_dragon_does_not_call_finished_take_a_slot():
