@@ -37,6 +37,7 @@ class GameState:
     enemy_items: list[tuple[str, list[str]]] = field(default_factory=list)   # (champion id, items held)
     dead: bool = False                          # you can buy only while dead or at the start (ARAM)
     champion_raw: str = ""                      # rawChampionName, to log when the champion is not recognized
+    champion_names: list[tuple[str | None, str]] = field(default_factory=list)   # (id, name) of everyone in the game
 
 
 class Feed:
@@ -163,4 +164,5 @@ def parse(data: dict | None, static) -> GameState | None:
                      for p, c in ((p, _champion_id(p, static)) for p in players if p.get("team") != team) if c],
         dead=bool(mine.get("isDead")),
         champion_raw=str(mine.get("rawChampionName") or ""),
+        champion_names=[(_champion_id(p, static), str(p.get("championName") or "")) for p in players],
     )
