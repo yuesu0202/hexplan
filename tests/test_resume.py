@@ -14,6 +14,7 @@ from hexplan.live import layout as L
 from hexplan.live.match import AugmentMatcher
 from hexplan.live.report import games
 from hexplan.live.runner import GameLog, LiveLoop
+from hexplan.live.session import Offer
 
 START = datetime(2027, 1, 1, 20, 0, 0)
 
@@ -248,6 +249,39 @@ def test_all_picks_or_none_when_an_earlier_run_does_not_fit(game):
                                   for n, r in enumerate(rows)])
     game.restart()
     assert game.session.held == []
+
+
+def test_all_picks_or_none_when_the_game_answered_late(tmp_path):
+    g = Game(tmp_path)
+    answer, g.feed.fetch = g.feed.fetch, lambda: None
+    g.run(6)
+    g.offer(("1", "2", "3", "4"), pick=1)
+    g.feed.fetch = answer
+    g.run(3)
+    g.clock.t = 300.0
+    g.offer(("5", "6", "7", "8"), pick=2, level=7)
+    g.restart()
+    assert g.session.held == []                                          # not only the second
+
+
+def test_a_reopened_offer_is_logged_in_every_game(game):
+    """The log line must not depend on what an earlier game of the same run did."""
+    for number in range(8):
+        offer = Offer(("1", "3", "4", "9"), 3, 0.0, 0.0, reopened=1)
+        game.session.on_offer = lambda *a, offer=offer: (offer, False)
+        game.loop._on_offer(WIN, offer.ids, [{"text": "", "ocr": 0.0, "match": 0.0}] * 4, 4, game.clock.t)
+        del offer, game.session.on_offer
+    assert sum('"reopened"' in line for line in game.log.read_text(encoding="utf-8").splitlines()) == 8
+
+
+def test_the_report_drops_a_pick_that_was_only_a_hidden_offer(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), pick=2, level=11)                   # looked like a pick
+    game.screen.offer = ("1", "3", "5", "9")                             # back with a rerolled card
+    game.restart()
+    game.close(0)
+    assert game.session.held == ["2", "7", "1"]
+    assert [p["picked"] for p in games(game.log)[-1]["picks"]] == ["2", "7", "1"]
 
 
 def test_hexplan_was_running_while_the_game_loaded(tmp_path):

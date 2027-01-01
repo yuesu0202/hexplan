@@ -108,6 +108,9 @@ def earlier_offers(path: Path, champion_id: str | None, mode: str, champions: li
                 first = end = i
         if first < len(rows) and rows[first].get("resumed"):
             return None                          # there was a run before it, and it does not fit
+        if 0 < first < len(rows) and rows[first - 1].get("event") not in ("game_start", "game_end"):
+            if datetime.fromisoformat(rows[first - 1]["time"]).timestamp() > now.timestamp() - game_time:
+                return None                      # cards of this game, read before the game gave its first answer
         offers, left_open = _replay(rows[first:])
     except (OSError, ValueError, TypeError, KeyError, OverflowError, StopIteration, RecursionError):
         return None

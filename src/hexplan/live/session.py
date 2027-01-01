@@ -45,6 +45,7 @@ class Offer:
     clicked: int | None = None       # index of the card last clicked while this offer was up
     picked: str | None = None
     reopened: int = 0                # times the same cards came back after the offer closed
+    reopened_logged: int = 0         # of these, in the log already
 
 
 @dataclass

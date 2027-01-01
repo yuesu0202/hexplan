@@ -223,7 +223,6 @@ class LiveLoop:
         self.after_aid: str | None = None      # the augment of the "Picked" panel
         self.card_items: list[str] = []        # the items the offer or "Picked" panel was made for
         self.redraw = False                # relocalize(): paint the offer panel again, without logging it again
-        self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
         self.shop_key = None
         self.shop_card: dict | None = None
@@ -401,8 +400,8 @@ class LiveLoop:
         st = self.state
         offer, changed = self.session.on_offer(ids, now, st.level if st else None)
         self.after_until = None
-        if offer.reopened > self.reopen_logged.get(id(offer), 0):
-            self.reopen_logged[id(offer)] = offer.reopened
+        if offer.reopened > offer.reopened_logged:
+            offer.reopened_logged = offer.reopened
             self.log.event("reopened", round=offer.round, offered=list(offer.ids),
                            game_time=round(st.game_time) if st else None)
             self.echo("Same cards again: the offer was hidden, not picked.")
