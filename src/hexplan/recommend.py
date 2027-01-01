@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .item_groups import BOUGHT_AS, can_add, held_names, is_held, slots_full, with_finished
-from .model import Model, score_offers
+from .model import TIE_PP, Model, score_offers, tier
 from .show import latest_dir
 from .sources import read_csv, read_json
 from .sources.arammeta import credit
@@ -531,12 +531,11 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
     fits = {}
     for r in order:
         aid = r["augment_id"]
-        score = f"{r['score']:+.1f} pp" if r["score"] is not None else "no data"
-        out.append(f"{r['verdict'].upper():<7} {name(aid)}: {score}")
+        out.append(f"{r['verdict'].upper():<7} {name(aid)}: {tier(r['score'])}")
         out += [f"        {why}" for why in r["reasons"]]
         if feats:
             if r["score"] is None and aid in feats._sum:
-                out.append(f"        on other champions it averages {feats.aug_mean(aid, cid) * 100:+.1f} pp")
+                out.append(f"        on other champions: {tier(feats.aug_mean(aid, cid) * 100)} on average")
             note = mechanics_note(feats, cid, aid, planned)
             if note:
                 out.append(f"        fits {note}")
@@ -545,9 +544,9 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
             if planned and cfg and "items" in cfg["beta"] and aid in feats.aug:
                 dx = feats.x(cid, aid, planned)["items"] - feats.x(cid, aid)["items"]
                 adj = 100 * cfg["beta"]["items"] * dx
-                if abs(adj) >= 0.05:
-                    out.append(f"        with your items: {adj:+.1f} pp (assumption: the across-champion link "
-                               "between item style and augment value also holds within a game)")
+                if abs(adj) >= TIE_PP:
+                    out.append(f"        with your items: {'better' if adj > 0 else 'worse'} (assumption: the across-champion "
+                               "link between item style and augment value also holds within a game)")
             for h in held_ids:
                 both = F.shared(aug, feats.aug.get(h) or {})
                 if both:

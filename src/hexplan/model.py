@@ -32,6 +32,15 @@ REROLL_GAP_PP = 2.0
 TIE_PP = 0.5              # about one standard error of a lift on ~10k games
 LOW_SAMPLE = 250
 SIGMA2 = 0.25             # Bernoulli variance near a 50% win rate
+# What people see instead of the shrunk lift (win-rate points against the champion's average). Riot: "Products cannot
+# display win rates for Augments".
+TIERS = ((2.0, "strong"), (0.5, "good"), (-0.5, "average"), (float("-inf"), "weak"))
+
+
+def tier(score: float | None) -> str:
+    if score is None:
+        return "no data"
+    return next(word for cut, word in TIERS if score >= cut)
 
 
 def _f(x):
@@ -227,20 +236,13 @@ def score_offers(model: Model, champion_id: str, offered: list[str], rnd: int | 
             c = s.rounds.get(rnd)
             r.update(score=round(score, 2), round_games=int(c.games) if c else 0, round_weight=round(w, 3))
             if c:
-                r["reasons"].append(f"round {rnd}: {c.win * 100:.1f}% over {int(c.games)} games "
-                                    f"(champion in round {rnd}: {model.round_base[(champion_id, rnd)] * 100:.1f}%); "
-                                    f"round evidence weight {w:.0%}")
-                if c.games < LOW_SAMPLE:
-                    r["reasons"].append(f"round {rnd} has only {int(c.games)} games, so the score is mostly the "
-                                        "overall lift")
+                r["reasons"].append(f"round {rnd}: {int(c.games)} games" + (
+                    ", so few that the rating is mostly the overall one" if c.games < LOW_SAMPLE else ""))
             else:
-                r["reasons"].append(f"never taken in round {rnd}; using the overall lift")
+                r["reasons"].append(f"never taken in round {rnd}; using the overall rating")
         else:
             r["score"] = round(overall, 2)
-        p = model.prior.get((champion_id, aid))
-        toward = f" toward {p * 100:+.1f} (prior)" if p is not None and model.k_prior else ""
-        r["reasons"].append(f"overall: {s.overall.win * 100:.1f}% over {int(s.overall.games)} games, "
-                            f"lift {overall:+.1f} pp after shrinkage{toward}")
+        r["reasons"].append(f"overall: {tier(overall)}, {int(s.overall.games)} games")
         if s.overall.games < LOW_SAMPLE:
             r["low_sample"] = True
             r["reasons"].append(f"only {int(s.overall.games)} games in total: treat as a guess")
@@ -264,7 +266,7 @@ def score_offers(model: Model, champion_id: str, offered: list[str], rnd: int | 
         close = [r for r in scored if r is not best and best["score"] - r["score"] < TIE_PP]
         if close:
             advice += " (near tie with " + ", ".join(r["augment_id"] for r in close) + \
-                      f": within {TIE_PP} pp, pick by playstyle)"
+                      ": pick by playstyle)"
     return {"champion_id": champion_id, "round": rnd, "results": results, "advice": advice,
             "best": best["augment_id"] if best else None, "ties": [r["augment_id"] for r in scored
                                                                    if best and r is not best

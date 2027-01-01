@@ -210,7 +210,8 @@ Live helper (2026-12-28). Nothing is typed during a game:
   cases). It also asks developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); its general
   policy says products "should not remove game decisions, but may highlight decisions that are important and give
   multiple choices"; Riot's support page lists "drawing conclusions for you during gameplay" as a concern. hexplan is
-  a personal research tool; not registered with Riot.
+  a personal research tool; not registered with Riot. `recommend` and `show` also rate in these words, without win
+  rates or lifts (2027-01-01).
 - CPU: OCR runs only when two title boxes look like titles (dark card background, bright text; separates all
   real offer frames from all gameplay frames seen), plus a forced read every 3 s.
 - Item and champion names in the client language from Data Dragon (zh_MY etc.), so the plan matches the shop. The
