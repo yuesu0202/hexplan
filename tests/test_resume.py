@@ -130,6 +130,41 @@ def test_cards_rerolled_while_closed_are_still_the_same_offer(game):
     assert game.session.offers[-1].round == 4 and game.session.held == ["2", "7", "5"]
 
 
+def test_a_card_that_cannot_be_read_after_a_restart_is_no_pick(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    game.screen.offer = ("1", "3", "5", "9")                             # the third was rerolled
+    game.start()
+    read = game.loop.reader.read_line
+    game.loop.reader.read_line = lambda img: ("", 0.0) if read(img)[0] == NAMES["5"] else read(img)
+    game.run(1.5)
+    assert game.session.current.ids == ("1", "3", None, "9") and game.session.current.round == 3
+    game.close(2)
+    assert game.session.held == ["2", "7"] and game.session.unknown_picks == 1
+
+
+def test_an_offer_that_waited_is_not_counted_twice(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=15)                           # round 3, taken late
+    game.restart()
+    game.close(0)
+    game.clock.t = 800.0
+    game.offer(("2", "4", "5", "8"), level=16)
+    assert [(o.round, o.estimated) for o in game.session.offers[2:]] == [(3, False), (4, False)]
+
+
+def test_rerolled_cards_that_show_up_late_are_still_the_same_offer(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    game.screen.offer = None                                             # dead, or another window over the cards
+    game.restart()
+    game.run(20)
+    game.offer(("2", "5", "6", "9"), pick=0, level=11)
+    assert [o.round for o in game.session.offers] == [1, 2, 3] and game.session.unknown_picks == 0
+    game.restart()
+    assert game.session.held == ["2", "7", "2"] and game.session.unknown_picks == 0
+
+
 def test_the_next_offer_is_up_already_after_a_restart(game):
     game.clock.t = 600.0
     game.offer(("1", "3", "4", "9"), level=11)
@@ -146,6 +181,18 @@ def test_all_picks_or_none_after_a_damaged_line(game):
     game.offer(("1", "3", "4", "9"), pick=0, level=11)
     game.restart()
     assert game.session.held == []                                       # not only the last one
+
+
+def test_all_picks_or_none_when_an_earlier_run_does_not_fit(game):
+    game.restart()
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), pick=0, level=11)
+    _edit(game.log, lambda rows: [{**r, "game_time": r["game_time"] + 90} if n < 3 and "game_time" in r else r
+                                  for n, r in enumerate(rows)])          # the clock was set right in between
+    _edit(game.log, lambda rows: [{**r, "game_time": 400} if n in (3, 4) and "game_time" in r else r
+                                  for n, r in enumerate(rows)])
+    game.restart()
+    assert game.session.held == []
 
 
 def test_hexplan_was_running_while_the_game_loaded(tmp_path):

@@ -95,7 +95,9 @@ def earlier_offers(path: Path, champion_id: str | None, mode: str, champions: li
                 if [row.get(k) for k in ("champion_id", "game_mode", "champions")] != [champion_id, mode, champions]:
                     return None
                 first = end = i
-        offers, current = _replay(rows[first:])
+        if first < len(rows) and rows[first].get("resumed"):
+            return None                          # there was a run before it, and it does not fit
+        offers, left_open = _replay(rows[first:])
     except (OSError, ValueError, TypeError, KeyError, OverflowError, StopIteration, RecursionError):
         return None
-    return (offers, current) if offers else None
+    return (offers, left_open) if offers else None

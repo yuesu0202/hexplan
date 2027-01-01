@@ -252,7 +252,7 @@ class LiveLoop:
             before = None if self.started else earlier_offers(
                 self.log.folder / "log.jsonl", st.champion_id, st.game_mode, champions, st.game_time, self.log.now())
             if before:
-                self.session.restore(*before, now, st.level)
+                self.session.restore(*before, st.level)
             self.started, self.ended, self.shown = True, False, None
             if new_game:
                 self.stop_mouse()
