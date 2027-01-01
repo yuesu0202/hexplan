@@ -7,7 +7,8 @@ at base after dying (LoL wiki, ARAM: Mayhem). arammeta's rounds 1-4 are these fo
 - If hexplan started after the game was running (first game time seen > LATE_S), earlier offers may have been
   missed, so the first offer's round is estimated from the level (how many of 3/7/11/15 it has reached, since
   ARAM players die often and take an offer soon after reaching the level), and counted from there. The round
-  is marked as estimated.
+  is marked as estimated. The same goes when the first offer seen comes after LATE_S and at level 7 or later:
+  hexplan started just after the first pick, or could not read that offer.
 
 Pick. The game's local data feed doesn't list augments, so the pick comes from the screen: a left click on a
 card (MouseWatcher) followed by the offer closing means that card was picked. A click followed by that card
@@ -80,8 +81,9 @@ class Session:
             if prev.round is None:
                 return round_from_level(level) if self.joined_late else None, bool(self.joined_late)
             return min(ROUNDS, prev.round + 1), prev.estimated
-        if self.joined_late:
-            return round_from_level(level), True
+        rnd = round_from_level(level)
+        if self.joined_late or ((self.last_game_time or 0) > LATE_S and (rnd or 1) > 1):
+            return rnd, True
         return 1, False
 
     def on_offer(self, ids: tuple[str | None, ...], now: float, level: int | None = None) -> tuple[Offer, bool]:
