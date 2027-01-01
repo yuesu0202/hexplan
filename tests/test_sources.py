@@ -137,8 +137,8 @@ def test_show_renders_both_sources(tmp_path, static):
     assert find_champion(static, "nobody") is None
     text = render("103", static, tmp_path)
     assert "Data: AramMeta" in text and "TW server" in text and "CN server" in text
-    assert "R1 57.5%" in text and "R3 -" in text
-    assert "max Q>E>W:" in text and "over 3720 games   most common: QWEQQR" in text
+    assert "R1 strong" in text and "R3 -" in text
+    assert "max Q>E>W: 3720 games   most common: QWEQQR" in text
     assert "AP burst: unknown item 6655 + Shadowflame" in text
 
 

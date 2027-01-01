@@ -16,20 +16,11 @@ from .. import stat_bonus as SB
 from . import i18n, icons
 from .match import normalize, split_ids
 from ..item_groups import held_names, is_held, slots_full
-from ..model import Model, score_offers
+from ..model import Model, score_offers, tier
 from ..show import latest_dir
 from ..sources import read_json
 from ..sources.arammeta import credit
 from ..static import ensure_augment_names, is_core_item, load_static
-
-# Tier words from the shrunk lift (win-rate points against the champion's average).
-TIERS = ((2.0, "strong"), (0.5, "good"), (-0.5, "average"), (float("-inf"), "weak"))
-
-
-def tier(score: float | None) -> str:
-    if score is None:
-        return "no data"
-    return next(word for cut, word in TIERS if score >= cut)
 
 
 class Recommender:
