@@ -79,8 +79,8 @@ def render(cid: str, static: StaticData, data_root: Path, top: int = 5, min_game
             rows = sorted((r for r in augs if r["rarity"] == rarity), key=lambda r: -_or(_f(r["lcb"]), -1))[:top]
             if not rows:
                 continue
-            lines.append(f"\n{rarity.title()} (best first, >= {min_games} games; strong / good / average / weak against "
-                         "the champion's average; R1-R4 = when taken in that round)")
+            lines.append(f"\n{rarity.title()} (surest first: more games count too; >= {min_games} games; strong / "
+                         "good / average / weak against the champion's average; R1-R4 = when taken in that round)")
             for r in rows:
                 s = model.stats[(cid, r["augment_id"])]
                 words = [tier(model.round_lift(s, k)[0]) if k in s.rounds else "-" for k in ROUNDS]

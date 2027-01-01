@@ -55,3 +55,34 @@ def test_show_rates_augments_and_builds_in_words(tmp_path):
     for line in ("- AP: Item 1 + Item 2  (weak, 9000 games)", "- Crit: Item 4 + Item 5  (strong, 4000 games)",
                  "    + Item 3", "- max Q>E>W: 3427 games", "- core build: Item 1 > Item 2 > Item 3\n"):
         assert line in text, line
+
+
+def test_show_and_recommend_give_an_augment_the_same_word(tmp_path, monkeypatch):
+    st = _data(tmp_path)
+    model = Model.load(tmp_path / "processed" / "arammeta" / "16")
+    words = lambda: dict(re.findall(r"- (Augment \d+) +(\w+) +\d+ games", show.render("0", st, tmp_path, 50, 0)))
+    shown = words()
+    want = {st.augment_name(a).split(" (")[0]: s for (c, a), s in model.stats.items() if c == "0"}
+    assert shown == {n: tier(model.overall_lift(s)) for n, s in want.items()} and len(shown) == 30
+    monkeypatch.setattr(Model, "overall_lift", lambda *a: 1.0)
+    assert set(words().values()) == {"good"}                # the word is hexplan's rating, not the source's raw lift
+    assert tier(-0.5049) == tier(-0.5) == "average"         # the edge: scores are rounded before they get a word
+
+
+def test_the_rare_lines_of_recommend_have_words_too(tmp_path, monkeypatch):
+    from test_category import make_cat, make_model, make_static
+
+    from hexplan.category import Features
+
+    am, st = tmp_path / "processed" / "arammeta" / "16", make_static()
+    synth(am, 2, champs=6, augs=6)
+    write_json(am / "manifest.json", {"patch": "16"})
+    write_csv(am / "item_groups.csv", [], ["champion_id", "group"])
+    feats = Features(make_model(), st, make_cat())
+    monkeypatch.setattr(recommend, "_context", lambda *a: (feats, {"beta": {"items": 1.0}}))
+    text = recommend.render("0", ["1000", "1000", "1001", "1008"], 2, st, tmp_path, items=["Infinity Edge"])
+    scores = text.partition("Plan with ")[0]
+    assert not NUMBER.search(scores), scores
+    assert re.search(r"on other champions: (strong|good|average|weak) on average\n", scores)
+    assert "with your items: worse (" in scores and "with your items: better (" in scores
+    assert "near tie with Aug0: pick by playstyle)" in scores

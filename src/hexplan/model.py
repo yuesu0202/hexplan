@@ -40,7 +40,7 @@ TIERS = ((2.0, "strong"), (0.5, "good"), (-0.5, "average"), (float("-inf"), "wea
 def tier(score: float | None) -> str:
     if score is None:
         return "no data"
-    return next(word for cut, word in TIERS if score >= cut)
+    return next(word for cut, word in TIERS if round(score, 2) >= cut)       # rounded as the scores are
 
 
 def _f(x):
@@ -237,7 +237,7 @@ def score_offers(model: Model, champion_id: str, offered: list[str], rnd: int | 
             r.update(score=round(score, 2), round_games=int(c.games) if c else 0, round_weight=round(w, 3))
             if c:
                 r["reasons"].append(f"round {rnd}: {int(c.games)} games" + (
-                    ", so few that the rating is mostly the overall one" if c.games < LOW_SAMPLE else ""))
+                    "; the rating is still mostly the overall one" if w < 0.5 else ""))
             else:
                 r["reasons"].append(f"never taken in round {rnd}; using the overall rating")
         else:

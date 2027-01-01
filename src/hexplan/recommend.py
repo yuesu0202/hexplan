@@ -545,8 +545,9 @@ def render(cid: str, offered_q: list[str], rnd: int | None, static: StaticData, 
                 dx = feats.x(cid, aid, planned)["items"] - feats.x(cid, aid)["items"]
                 adj = 100 * cfg["beta"]["items"] * dx
                 if abs(adj) >= TIE_PP:
-                    out.append(f"        with your items: {'better' if adj > 0 else 'worse'} (assumption: the across-champion "
-                               "link between item style and augment value also holds within a game)")
+                    effect = "better" if adj > 0 else "worse"
+                    out.append(f"        with your items: {effect} (assumption: the across-champion link between item "
+                               "style and augment value also holds within a game)")
             for h in held_ids:
                 both = F.shared(aug, feats.aug.get(h) or {})
                 if both:
