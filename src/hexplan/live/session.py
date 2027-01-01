@@ -56,6 +56,16 @@ class Session:
     last_feed: float | None = None
     held: list[str] = field(default_factory=list)
     unknown_picks: int = 0
+    gap: bool = False                # offers were restored from the log, and one may have passed since then
+
+    def restore(self, offers: list[Offer], current: Offer | None, now: float, level: int | None) -> None:
+        """hexplan was started again in this game: what it had seen before (resume.earlier_offers)."""
+        self.offers, self.current = offers, current
+        if current is not None:
+            current.last_seen = now
+        self.held = [o.picked for o in offers if o.picked]
+        self.unknown_picks = sum(o.picked is None and o is not current for o in offers)
+        self.gap = (round_from_level(level) or 1) > (offers[-1].round or 0)
 
     def on_feed(self, game_time: float, now: float | None = None) -> bool:
         """Returns True when a new game started: game time went backwards, or (after hexplan was stopped for a
@@ -69,7 +79,7 @@ class Session:
             self.last_feed = now
         if started:
             self.offers, self.current, self.joined_late = [], None, None
-            self.held, self.unknown_picks = [], 0
+            self.held, self.unknown_picks, self.gap = [], 0, False
         if self.joined_late is None:
             self.joined_late = game_time > LATE_S and not self.offers
         self.last_game_time = game_time
@@ -80,7 +90,11 @@ class Session:
             prev = self.offers[-1]
             if prev.round is None:
                 return round_from_level(level) if self.joined_late else None, bool(self.joined_late)
-            return min(ROUNDS, prev.round + 1), prev.estimated
+            rnd = min(ROUNDS, prev.round + 1)
+            if self.gap:                 # by the level, as after a late start
+                self.gap = False
+                return max(rnd, round_from_level(level) or 1), True
+            return rnd, prev.estimated
         rnd = round_from_level(level)
         if self.joined_late or ((self.last_game_time or 0) > LATE_S and (rnd or 1) > 1):
             return rnd, True

@@ -32,6 +32,7 @@ from . import i18n
 from . import layout as L
 from .engine import format_text
 from .match import AugmentMatcher, is_stat_shard, normalize, same_card, split_ids
+from .resume import earlier_offers
 
 TICK_S = 0.35
 FEED_S = 1.0
@@ -151,9 +152,10 @@ class GameLog:
     def __init__(self, folder: Path):
         self.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
+        self.now = datetime.now
 
     def event(self, kind: str, **fields) -> None:
-        row = {"time": datetime.now().isoformat(timespec="seconds"), "event": kind, **fields}
+        row = {"time": self.now().isoformat(timespec="seconds"), "event": kind, **fields}
         with (self.folder / "log.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -246,6 +248,11 @@ class LiveLoop:
             return
         new_game = self.session.on_feed(st.game_time, now)
         if new_game or not self.started:
+            champions = sorted(st.allies + st.enemies)
+            before = None if self.started else earlier_offers(
+                self.log.folder / "log.jsonl", st.champion_id, st.game_mode, champions, st.game_time, self.log.now())
+            if before:
+                self.session.restore(*before, now, st.level)
             self.started, self.ended, self.shown = True, False, None
             if new_game:
                 self.stop_mouse()
@@ -253,11 +260,15 @@ class LiveLoop:
             sample = self.log.sample(raw).name if self.save_frames else None
             self.log.event("game_start", champion_id=st.champion_id, game_mode=st.game_mode,
                            game_time=round(st.game_time), level=st.level, locale=self.rec.locale,
-                           feed_augments=st.augments, sample=sample)
+                           feed_augments=st.augments, sample=sample, champions=champions, resumed=bool(before))
+            note = ""
+            if before:
+                picks = ", ".join(self.rec.display_name(h) for h in self.session.held)
+                note = f"; same game as before the restart, picks so far: {picks or 'none seen'}"
+            elif self.session.joined_late:
+                note = "; started mid-game, so rounds are estimated from your level"
             self.echo(f"Game found: {self.rec.champion_display(st.champion_id)} ({st.game_mode}), "
-                      f"client language {self.rec.locale}"
-                      + ("; started mid-game, so rounds are estimated from your level" if self.session.joined_late
-                         else ""))
+                      f"client language {self.rec.locale}{note}")
             if not st.champion_id:     # champion names only, nothing about the players
                 self.echo(f"Champion not recognized: feed says {st.champion_name!r} ({st.champion_raw!r}).")
                 self.log.event("champion_unknown", name=st.champion_name, raw=st.champion_raw)

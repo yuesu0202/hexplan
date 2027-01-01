@@ -198,6 +198,10 @@ Live helper (2026-12-28). Nothing is typed during a game:
   pick; a click followed by that card changing is a reroll. Held augments feed the next recommendation (curated
   combos). Rounds: counted from offers; when started mid-game, estimated from the level (Mayhem offers at levels
   3/7/11/15, LoL wiki). The first real offer came at level 11, consistent with round 3.
+- Started again in the middle of a game (`live/resume.py`, 2027-01-01): offers and picks come back from log.jsonl, only
+  for certainly the same game (champion, mode, all ten champions and the moment the game started; no end logged) and
+  only when every log line since its start can be read. Otherwise nothing comes back. If an offer may have passed
+  meanwhile, the next round is estimated from the level. For this the log holds the ten champion ids, no player names.
 - Display: tier words (strong / good / average / weak) by default, numbers with `--show-numbers`. Riot asks
   developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); Riot's general policy says
   products "should not remove game decisions, but may highlight decisions that are important and give multiple
