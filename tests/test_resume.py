@@ -116,6 +116,49 @@ def test_an_offer_that_was_open_goes_on_or_is_closed_without_a_pick(game):
     assert game.session.held == ["2", "7", "9"] and game.session.unknown_picks == 1
 
 
+def test_cards_rerolled_while_closed_are_still_the_same_offer(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    game.screen.offer = ("1", "3", "5", "6")                             # two of them, or more
+    game.restart()
+    assert [o.round for o in game.session.offers] == [1, 2, 3] and not game.session.offers[-1].estimated
+    game.close(2)
+    game.clock.t = 800.0
+    game.screen.offer = ("2", "4", "7", "8")
+    game.feed.level = 15
+    game.run(1.5)
+    assert game.session.offers[-1].round == 4 and game.session.held == ["2", "7", "5"]
+
+
+def test_the_next_offer_is_up_already_after_a_restart(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    game.screen.offer, game.feed.level = ("2", "5", "6", "8"), 15
+    game.restart(after=200)
+    assert game.session.offers[-1].round == 4 and game.session.offers[-1].estimated
+    assert game.session.unknown_picks == 1 and game.session.held == ["2", "7"]
+
+
+def test_all_picks_or_none_after_a_damaged_line(game):
+    game.log.write_bytes(game.log.read_bytes()[:-20] + b"\n")
+    game.restart()
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), pick=0, level=11)
+    game.restart()
+    assert game.session.held == []                                       # not only the last one
+
+
+def test_hexplan_was_running_while_the_game_loaded(tmp_path):
+    g = Game(tmp_path)
+    g.began = 40.0                                                       # the game answers 0 s until then
+    answer = g.feed.fetch
+    g.feed.fetch = lambda: (lambda d: d["gameData"].update(gameTime=max(0, d["gameData"]["gameTime"])) or d)(answer())
+    g.run(45)
+    g.offer(("1", "2", "3", "4"), pick=1)
+    g.restart()
+    assert g.session.held == ["2"]
+
+
 def test_a_hidden_offer_is_not_a_pick_after_a_restart(game):
     game.offer(("5", "6", "7", "8"), level=7)                            # the same cards again: it was only hidden
     game.screen.offer = None
@@ -146,6 +189,7 @@ def _edit(path, change):
     lambda p: p.write_bytes(p.read_bytes()[:-20]),                                       # the last line is cut
     lambda p: p.write_bytes(p.read_bytes() + b"\xff\xfe\x00\n"),
     lambda p: p.write_bytes(p.read_bytes() + b'{"event": "pick"}\n5\n'),
+    lambda p: p.write_bytes(p.read_bytes() + b"[" * 200_000 + b"\n"),
     lambda p: p.write_text(""),
     lambda p: p.unlink(),
     lambda p: _edit(p, lambda rows: [{k: v for k, v in r.items() if k != "champions"} for r in rows]),     # 0.5.0

@@ -57,10 +57,11 @@ class Session:
     held: list[str] = field(default_factory=list)
     unknown_picks: int = 0
     gap: bool = False                # offers were restored from the log, and one may have passed since then
+    was_open: bool = False           # the current offer was restored, and its cards have not been seen again yet
 
     def restore(self, offers: list[Offer], current: Offer | None, now: float, level: int | None) -> None:
         """hexplan was started again in this game: what it had seen before (resume.earlier_offers)."""
-        self.offers, self.current = offers, current
+        self.offers, self.current, self.was_open = offers, current, current is not None
         if current is not None:
             current.last_seen = now
         self.held = [o.picked for o in offers if o.picked]
@@ -79,7 +80,7 @@ class Session:
             self.last_feed = now
         if started:
             self.offers, self.current, self.joined_late = [], None, None
-            self.held, self.unknown_picks, self.gap = [], 0, False
+            self.held, self.unknown_picks, self.gap, self.was_open = [], 0, False, False
         if self.joined_late is None:
             self.joined_late = game_time > LATE_S and not self.offers
         self.last_game_time = game_time
@@ -103,6 +104,7 @@ class Session:
     def on_offer(self, ids: tuple[str | None, ...], now: float, level: int | None = None) -> tuple[Offer, bool]:
         """Returns the offer and whether its cards changed (new round or reroll)."""
         cur = self.current
+        was_open, self.was_open = self.was_open, False
         if cur and len(ids) == len(cur.ids):
             # a shared title settled before stays settled when the other cards no longer tell
             ids = tuple(b if a and len(split_ids(a)) > 1 and same_card(a, b) else a for a, b in zip(ids, cur.ids))
@@ -120,6 +122,11 @@ class Session:
                     cur.ids = tuple(a if a is not None else b for a, b in zip(ids, cur.ids))
                 cur.last_seen = now
                 return cur, bool(changed)
+        if cur and was_open:             # other cards than before hexplan was closed
+            if (round_from_level(level) or ROUNDS) <= (cur.round or 0):
+                cur.ids, cur.last_seen, cur.rerolls = ids, now, cur.rerolls + 1      # too early for the next offer
+                return cur, True
+            self.unknown_picks += 1
         prev = self.offers[-1] if self.offers else None
         if prev is not None and cur is None and self._same_cards(prev, ids):
             # The same cards again after the offer closed: it was hidden (death, leaving base), not picked.

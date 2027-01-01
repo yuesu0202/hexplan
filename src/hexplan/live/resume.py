@@ -34,9 +34,10 @@ def _rows(path: Path) -> list[dict | None]:
     return out
 
 
-def _same_game(row: dict, champion_id: str, mode: str, champions: list[str], game_time: float, now: datetime) -> bool:
-    if (row.get("champion_id"), row.get("game_mode"), row.get("champions")) != (champion_id, mode, champions):
-        return False
+def _same_moment(rows: list[dict | None], game_time: float, now: datetime) -> bool:
+    """Did the game these rows of one run are about start when the running one did? By the last row with a game time:
+    at the very first one the game may still have been loading."""
+    row = next(r for r in reversed(rows) if r and r.get("game_time") is not None)
     started = datetime.fromisoformat(row["time"]).timestamp() - float(row["game_time"])
     return abs(started - (now.timestamp() - game_time)) <= SAME_START_S
 
@@ -81,21 +82,20 @@ def earlier_offers(path: Path, champion_id: str | None, mode: str, champions: li
         return None
     try:
         rows = _rows(path)
-        last = max((i for i, r in enumerate(rows) if r and r.get("event") == "game_start"), default=None)
-        if last is None:
-            return None
-        first = None
-        for i in range(last, -1, -1):            # several starts in one game: back to its first one
+        first = end = len(rows)
+        for i in range(len(rows) - 1, -1, -1):   # back over the runs of hexplan in this game
             row = rows[i]
-            if row is None or row.get("event") == "game_end":
+            if row is None:
+                return None                      # a line of this game may be lost
+            if row.get("event") == "game_end":
                 break
             if row.get("event") == "game_start":
-                if not _same_game(row, champion_id, mode, champions, game_time, now):
+                if not _same_moment(rows[i:end], game_time, now):
                     break
-                first = i
-        if first is None or any(r is None or r.get("event") == "game_end" for r in rows[first:]):
-            return None
+                if [row.get(k) for k in ("champion_id", "game_mode", "champions")] != [champion_id, mode, champions]:
+                    return None
+                first = end = i
         offers, current = _replay(rows[first:])
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, StopIteration, RecursionError):
         return None
     return (offers, current) if offers else None
