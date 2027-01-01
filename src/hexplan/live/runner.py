@@ -28,14 +28,14 @@ from pathlib import Path
 import numpy as np
 
 from .. import stat_bonus as SB
-from . import i18n
+from . import i18n, resume
 from . import layout as L
 from .engine import format_text
 from .match import AugmentMatcher, is_stat_shard, normalize, same_card, split_ids
-from .resume import earlier_offers
 
 TICK_S = 0.35
 FEED_S = 1.0
+FIRST_ANSWER_S = 5.0    # after a restart: wait this long for the game's first answer before reading cards
 DETECT_S = 4.0          # full detection at most this often, only while the layout is unconfirmed
 SAME_ROW_H = 0.03       # title texts within this share of the window height are one row
 MAX_FRAMES = 40         # --save-frames keeps at most this many images per run
@@ -212,6 +212,7 @@ class LiveLoop:
         self.saved = 0
         self.ended = False
         self.started = False
+        self.window_at: float | None = None      # when the game's window was first seen
         self.last_thumb = self.last_read = None
         self.last_count = 4          # Mayhem offers four cards (16.24); three-card offers are tried too
         self.shown: tuple | None = None
@@ -249,7 +250,7 @@ class LiveLoop:
         new_game = self.session.on_feed(st.game_time, now)
         if new_game or not self.started:
             champions = sorted(st.allies + st.enemies)
-            before = None if self.started else earlier_offers(
+            before = None if self.started or self.session.offers else resume.earlier_offers(
                 self.log.folder / "log.jsonl", st.champion_id, st.game_mode, champions, st.game_time, self.log.now())
             if before:
                 self.session.restore(*before, st.level)
@@ -588,6 +589,10 @@ class LiveLoop:
             if not win or not self.foreground_fn(win):
                 self._hide()             # clicks made in the game just before wait in the queue until it is back
                 return 1.0 if not win else TICK_S
+            if self.window_at is None:
+                self.window_at = now if self.feed and resume.recent(self.log.folder / "log.jsonl") else -1e9
+            if not self.started and now - self.window_at < FIRST_ANSWER_S:
+                return TICK_S            # which game is it? Its earlier offers decide what the cards are
             ids, reads, count = self._read(win)
             self.read_ids = ids
             self._clicks(win)

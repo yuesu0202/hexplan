@@ -8,6 +8,7 @@ gives None, and hexplan goes on as it does when it is first started in the middl
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,14 @@ from .session import Offer
 
 SAME_START_S = 20.0           # both starts are known to a second or two; another game can't start this soon
 TAIL = 2_000_000              # bytes read from the end of the log; a game writes far less
+
+
+def recent(path: Path) -> bool:
+    """Was the log written in the last hour? Only then can there be a game to go on with."""
+    try:
+        return abs(time.time() - path.stat().st_mtime) < 3600
+    except OSError:
+        return False
 
 
 def _rows(path: Path) -> list[dict | None]:
@@ -48,8 +57,8 @@ def _ids(value) -> tuple[str | None, ...]:
     return tuple(value)
 
 
-def _replay(rows: list[dict | None]) -> tuple[list[Offer], Offer | None]:
-    """The offers in these rows, and the one that was still open at the end."""
+def _replay(rows: list[dict | None]) -> tuple[list[Offer], bool]:
+    """The offers in these rows, and whether the last one was still open at the end."""
     offers: list[Offer] = []
     cur = None
     for row in rows:
@@ -58,6 +67,8 @@ def _replay(rows: list[dict | None]) -> tuple[list[Offer], Offer | None]:
             ids, rnd = _ids(row["offered"]), row["round"]
             if rnd is not None and rnd not in (1, 2, 3, 4):
                 raise ValueError("not a round")
+            if offers and (rnd or 4) < (offers[-1].round or 0):
+                raise ValueError("a round before the last one")
             if cur is None or cur.round != rnd:
                 cur = Offer(ids, rnd, 0.0, 0.0, estimated=bool(row.get("round_estimated")))
                 offers.append(cur)
@@ -72,12 +83,12 @@ def _replay(rows: list[dict | None]) -> tuple[list[Offer], Offer | None]:
                 raise ValueError("nothing to reopen")
             cur = offers[-1]
             cur.picked = None
-    return offers, cur
+    return offers, cur is not None
 
 
 def earlier_offers(path: Path, champion_id: str | None, mode: str, champions: list[str], game_time: float,
-                   now: datetime) -> tuple[list[Offer], Offer | None] | None:
-    """(offers so far, the one still open when hexplan was closed) of the game that is running, or None."""
+                   now: datetime) -> tuple[list[Offer], bool] | None:
+    """(offers so far, was the last one open when hexplan was closed) for the game that is running, or None."""
     if not champion_id or len(champions) < 2:
         return None
     try:

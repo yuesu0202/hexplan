@@ -143,6 +143,61 @@ def test_a_card_that_cannot_be_read_after_a_restart_is_no_pick(game):
     assert game.session.held == ["2", "7"] and game.session.unknown_picks == 1
 
 
+@pytest.mark.parametrize("pick", [None, 2])
+def test_an_offer_closed_in_the_log_but_still_there_goes_on(game, pick):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    if pick is not None:
+        game.mouse.click_card(pick)                                      # only looked like a pick
+        game.run(0.4)
+    game.screen.offer = None                                             # hidden
+    game.run(4)
+    assert game.session.held == (["2", "7"] if pick is None else ["2", "7", "4"])
+    game.screen.offer = ("1", "3", "5", "9")                             # back, with the third card rerolled
+    game.start()
+    read = game.loop.reader.read_line
+    game.loop.reader.read_line = lambda img: ("", 0.0) if read(img)[0] == NAMES["5"] else read(img)
+    game.run(1.5)
+    assert game.session.current.ids == ("1", "3", None, "9") and game.session.held == ["2", "7"]
+    game.close(2)
+    assert game.session.held == ["2", "7"]
+    game.restart()
+    assert game.session.held == ["2", "7"] and [o.round for o in game.session.offers] == [1, 2, 3]
+
+
+def test_a_hidden_offer_rerolled_while_closed_is_not_the_next_round(game):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    game.screen.offer = None
+    game.run(4)
+    game.screen.offer = ("2", "5", "6", "8")
+    game.restart()
+    assert [o.round for o in game.session.offers] == [1, 2, 3] and game.session.unknown_picks == 0
+
+
+@pytest.mark.parametrize("failures", [1, 3, 9])
+def test_the_game_answers_late_while_cards_are_up(game, failures):
+    game.clock.t = 600.0
+    game.offer(("1", "3", "4", "9"), level=11)
+    answer, left = game.feed.fetch, [failures]
+
+    def late():
+        left[0] -= 1
+        return None if left[0] >= 0 else answer()
+
+    game.feed.fetch = late
+    game.restart()
+    game.run(15)
+    if failures < 5:
+        assert [o.round for o in game.session.offers] == [1, 2, 3] and game.session.held == ["2", "7"]
+        game.restart()
+        assert [o.round for o in game.session.offers] == [1, 2, 3]
+    else:                                                                # too late: nothing is mixed up
+        assert game.session.held == [] and len(game.session.offers) == 1
+        game.restart()
+        assert game.session.held == []
+
+
 def test_an_offer_that_waited_is_not_counted_twice(game):
     game.clock.t = 600.0
     game.offer(("1", "3", "4", "9"), level=15)                           # round 3, taken late

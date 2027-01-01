@@ -200,8 +200,10 @@ Live helper (2026-12-28). Nothing is typed during a game:
   3/7/11/15, LoL wiki). The first real offer came at level 11, consistent with round 3.
 - Started again in the middle of a game (`live/resume.py`, 2027-01-01): offers and picks come back from log.jsonl, only
   for certainly the same game (champion, mode, all ten champions and the moment the game started; no end logged) and
-  only when every log line since its start can be read. Otherwise nothing comes back. If an offer may have passed
-  meanwhile, the next round is estimated from the level. For this the log holds the ten champion ids, no player names.
+  only when every log line since its start can be read. Otherwise nothing comes back. The last offer may still be
+  there whatever the log says, so the next cards decide: it goes on when two of them are in their old places, or when
+  no pick was seen and the level is too low for the next offer. If an offer may have passed meanwhile, the next round is
+  estimated from the level. For this the log holds the ten champion ids, no player names.
 - Display: tier words (strong / good / average / weak) by default, numbers with `--show-numbers`. Riot asks
   developers not to publish Mayhem win rates (quoted in arammayhem.com's terms); Riot's general policy says
   products "should not remove game decisions, but may highlight decisions that are important and give multiple
