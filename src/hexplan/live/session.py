@@ -109,8 +109,8 @@ class Session:
             # a shared title settled before stays settled when the other cards no longer tell
             ids = tuple(b if a and len(split_ids(a)) > 1 and same_card(a, b) else a for a, b in zip(ids, cur.ids))
             same = sum(same_card(a, b) for a, b in zip(ids, cur.ids))
-            known = sum(a is not None for a in ids)
-            if same >= max(1, known - 1):
+            known = sum(a is not None and b is not None for a, b in zip(ids, cur.ids))      # read both times
+            if same >= (known - 1 if known > 1 else known):
                 changed = [i for i, (a, b) in enumerate(zip(ids, cur.ids)) if a != b and a is not None]
                 if changed:
                     # cards read (or settled) now that weren't before
