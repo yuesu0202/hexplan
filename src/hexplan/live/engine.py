@@ -98,15 +98,15 @@ class Recommender:
             self.client_locale = max(votes, key=votes.get)
         return self._use_locale()
 
-    def locale_from_champion(self, cid: str | None, shown_name: str) -> str:
-        """The feed names the champion in the client's language (zh_MY on NA's Simplified Chinese client)."""
-        if cid and shown_name:
-            if self.static.champions.get(cid) == shown_name:
-                self.client_locale = "en_us"
-            for loc, names in (self.static.champion_names or {}).items():
-                if names.get(cid) == shown_name:
-                    self.client_locale = loc
-                    break
+    def locale_from_champions(self, shown: list[tuple[str | None, str]]) -> str:
+        """The feed names the champions in the client's language (zh_MY on NA's Simplified Chinese client). shown:
+        (champion id, name) of everyone in the game: 74 of 173 champions have one name in Malaysian and Taiwanese
+        Chinese (艾希), so the player's own champion is not enough."""
+        tables = {"en_us": self.static.champions, **(self.static.champion_names or {})}
+        votes = {loc: sum(bool(cid and name) and names.get(cid) == name for cid, name in shown)
+                 for loc, names in tables.items()}
+        if any(votes.values()):
+            self.client_locale = max(votes, key=votes.get)
         return self._use_locale()
 
     def set_forced_locale(self, loc: str | None) -> str:
