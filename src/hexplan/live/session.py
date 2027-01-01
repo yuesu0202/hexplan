@@ -45,6 +45,7 @@ class Offer:
     clicked: int | None = None       # index of the card last clicked while this offer was up
     picked: str | None = None
     reopened: int = 0                # times the same cards came back after the offer closed
+    reopened_logged: int = 0         # of these, in the log already
 
 
 @dataclass
@@ -56,6 +57,17 @@ class Session:
     last_feed: float | None = None
     held: list[str] = field(default_factory=list)
     unknown_picks: int = 0
+    gap: bool = False                # offers were restored from the log, and one may have passed since then
+    left: Offer | None = None        # the last restored offer: it may still be there, whatever the log says
+    left_logged: bool = False        # the log has it as closed (picked, or not seen), not as open
+
+    def restore(self, offers: list[Offer], left_open: bool, level: int | None) -> None:
+        """hexplan was started again in this game: what it had seen before (resume.earlier_offers). Nothing is open
+        then; whether the last offer still is shows when cards do (_goes_on)."""
+        self.offers, self.left, self.left_logged = offers, offers[-1], not left_open
+        self.held = [o.picked for o in offers if o.picked]
+        self.unknown_picks = sum(o.picked is None for o in offers)
+        self.gap = (round_from_level(level) or 1) > (offers[-1].round or 0)
 
     def on_feed(self, game_time: float, now: float | None = None) -> bool:
         """Returns True when a new game started: game time went backwards, or (after hexplan was stopped for a
@@ -69,7 +81,7 @@ class Session:
             self.last_feed = now
         if started:
             self.offers, self.current, self.joined_late = [], None, None
-            self.held, self.unknown_picks = [], 0
+            self.held, self.unknown_picks, self.gap, self.left = [], 0, False, None
         if self.joined_late is None:
             self.joined_late = game_time > LATE_S and not self.offers
         self.last_game_time = game_time
@@ -80,7 +92,11 @@ class Session:
             prev = self.offers[-1]
             if prev.round is None:
                 return round_from_level(level) if self.joined_late else None, bool(self.joined_late)
-            return min(ROUNDS, prev.round + 1), prev.estimated
+            rnd = min(ROUNDS, prev.round + 1)
+            if self.gap:                 # by the level, as after a late start
+                self.gap = False
+                return max(rnd, round_from_level(level) or 1), True
+            return rnd, prev.estimated
         rnd = round_from_level(level)
         if self.joined_late or ((self.last_game_time or 0) > LATE_S and (rnd or 1) > 1):
             return rnd, True
@@ -107,24 +123,42 @@ class Session:
                 cur.last_seen = now
                 return cur, bool(changed)
         prev = self.offers[-1] if self.offers else None
+        left, self.left = self.left, None
+        if left is not None and self._goes_on(left, ids, level):
+            # Only the titles read now count: the other cards may have been rerolled while hexplan was closed.
+            self._undo_pick(left)
+            left.ids, left.last_seen = ids, now
+            left.reopened += self.left_logged
+            self.current, self.gap = left, False
+            return left, True
         if prev is not None and cur is None and self._same_cards(prev, ids):
             # The same cards again after the offer closed: it was hidden (death, leaving base), not picked.
-            if prev.picked is not None:
-                if prev.picked in self.held:
-                    self.held.reverse()
-                    self.held.remove(prev.picked)
-                    self.held.reverse()
-                prev.picked = None
-            elif self.unknown_picks:
-                self.unknown_picks -= 1
+            self._undo_pick(prev)
             prev.clicked, prev.last_seen = None, now
             prev.reopened += 1
-            self.current = prev
+            self.current, self.gap = prev, False
             return prev, True
         rnd, est = self._next_round(level)
         self.current = Offer(ids, rnd, now, now, estimated=est)
         self.offers.append(self.current)
         return self.current, True
+
+    def _undo_pick(self, offer: Offer) -> None:
+        if offer.picked is not None:
+            if offer.picked in self.held:
+                self.held.reverse()
+                self.held.remove(offer.picked)
+                self.held.reverse()
+            offer.picked = None
+        elif self.unknown_picks:
+            self.unknown_picks -= 1
+
+    @staticmethod
+    def _goes_on(left: Offer, ids: tuple, level: int | None) -> bool:
+        """Is this the last offer from before the restart? Two of its cards in their places, or no pick seen and too
+        early for the next offer."""
+        same = len(ids) == len(left.ids) and sum(same_card(a, b) for a, b in zip(ids, left.ids)) >= 2
+        return same or left.picked is None and (round_from_level(level) or ROUNDS) <= (left.round or 0)
 
     @staticmethod
     def _same_cards(prev: Offer, ids: tuple) -> bool:

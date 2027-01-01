@@ -28,13 +28,14 @@ from pathlib import Path
 import numpy as np
 
 from .. import stat_bonus as SB
-from . import i18n
+from . import i18n, resume
 from . import layout as L
 from .engine import format_text
 from .match import AugmentMatcher, is_stat_shard, normalize, same_card, split_ids
 
 TICK_S = 0.35
 FEED_S = 1.0
+FIRST_ANSWER_S = 5.0    # after a restart: wait this long for the game's first answer before reading cards
 DETECT_S = 4.0          # full detection at most this often, only while the layout is unconfirmed
 SAME_ROW_H = 0.03       # title texts within this share of the window height are one row
 MAX_FRAMES = 40         # --save-frames keeps at most this many images per run
@@ -151,9 +152,10 @@ class GameLog:
     def __init__(self, folder: Path):
         self.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
+        self.now = datetime.now
 
     def event(self, kind: str, **fields) -> None:
-        row = {"time": datetime.now().isoformat(timespec="seconds"), "event": kind, **fields}
+        row = {"time": self.now().isoformat(timespec="seconds"), "event": kind, **fields}
         with (self.folder / "log.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -210,6 +212,7 @@ class LiveLoop:
         self.saved = 0
         self.ended = False
         self.started = False
+        self.window_at: float | None = None      # when the game's window was first seen
         self.last_thumb = self.last_read = None
         self.last_count = 4          # Mayhem offers four cards (16.24); three-card offers are tried too
         self.shown: tuple | None = None
@@ -220,7 +223,6 @@ class LiveLoop:
         self.after_aid: str | None = None      # the augment of the "Picked" panel
         self.card_items: list[str] = []        # the items the offer or "Picked" panel was made for
         self.redraw = False                # relocalize(): paint the offer panel again, without logging it again
-        self.reopen_logged: dict[int, int] = {}
         self.shop_on = False
         self.shop_key = None
         self.shop_card: dict | None = None
@@ -246,6 +248,11 @@ class LiveLoop:
             return
         new_game = self.session.on_feed(st.game_time, now)
         if new_game or not self.started:
+            champions = sorted(st.allies + st.enemies)
+            before = None if self.started or self.session.offers else resume.earlier_offers(
+                self.log.folder / "log.jsonl", st.champion_id, st.game_mode, champions, st.game_time, self.log.now())
+            if before:
+                self.session.restore(*before, st.level)
             self.started, self.ended, self.shown = True, False, None
             if new_game:
                 self.stop_mouse()
@@ -253,11 +260,15 @@ class LiveLoop:
             sample = self.log.sample(raw).name if self.save_frames else None
             self.log.event("game_start", champion_id=st.champion_id, game_mode=st.game_mode,
                            game_time=round(st.game_time), level=st.level, locale=self.rec.locale,
-                           feed_augments=st.augments, sample=sample)
+                           feed_augments=st.augments, sample=sample, champions=champions, resumed=bool(before))
+            note = ""
+            if before:
+                picks = ", ".join(self.rec.display_name(h) for h in self.session.held)
+                note = f"; same game as before the restart, picks so far: {picks or 'none seen'}"
+            elif self.session.joined_late:
+                note = "; started mid-game, so rounds are estimated from your level"
             self.echo(f"Game found: {self.rec.champion_display(st.champion_id)} ({st.game_mode}), "
-                      f"client language {self.rec.locale}"
-                      + ("; started mid-game, so rounds are estimated from your level" if self.session.joined_late
-                         else ""))
+                      f"client language {self.rec.locale}{note}")
             if not st.champion_id:     # champion names only, nothing about the players
                 self.echo(f"Champion not recognized: feed says {st.champion_name!r} ({st.champion_raw!r}).")
                 self.log.event("champion_unknown", name=st.champion_name, raw=st.champion_raw)
@@ -389,8 +400,8 @@ class LiveLoop:
         st = self.state
         offer, changed = self.session.on_offer(ids, now, st.level if st else None)
         self.after_until = None
-        if offer.reopened > self.reopen_logged.get(id(offer), 0):
-            self.reopen_logged[id(offer)] = offer.reopened
+        if offer.reopened > offer.reopened_logged:
+            offer.reopened_logged = offer.reopened
             self.log.event("reopened", round=offer.round, offered=list(offer.ids),
                            game_time=round(st.game_time) if st else None)
             self.echo("Same cards again: the offer was hidden, not picked.")
@@ -577,6 +588,10 @@ class LiveLoop:
             if not win or not self.foreground_fn(win):
                 self._hide()             # clicks made in the game just before wait in the queue until it is back
                 return 1.0 if not win else TICK_S
+            if self.window_at is None:
+                self.window_at = now if self.feed and resume.recent(self.log.folder / "log.jsonl") else -1e9
+            if not self.started and now - self.window_at < FIRST_ANSWER_S:
+                return TICK_S            # which game is it? Its earlier offers decide what the cards are
             ids, reads, count = self._read(win)
             self.read_ids = ids
             self._clicks(win)
